@@ -10,6 +10,9 @@ export interface Env {
   META_AD_ACCOUNT_ID?: string;
   META_API_VERSION?: string;
   REPORT_TIMEZONE?: string;
+  META_SPEND_CURRENCY?: string;
+  ANALYTICS_REVENUE_CURRENCY?: string;
+  USD_UAH_RATE?: string;
   ANALYTICS_PURCHASES_TABLE?: string;
   ANALYTICS_REVENUE_COLUMN?: string;
   ANALYTICS_PURCHASE_DATE_COLUMN?: string;
@@ -55,7 +58,17 @@ export interface AttributionHealth {
   canAttributeByAd: boolean;
   canAttributeByAdset: boolean;
   canAttributeByCampaign: boolean;
+  mode: "entity" | "blended_daily";
   warning?: string;
+}
+
+export interface AnalyticsDailySummary {
+  purchases: number;
+  paidEvents: number;
+  renewals: number;
+  cancels: number;
+  netRevenue: number;
+  grossRevenue: number;
 }
 
 export interface EntityMetrics extends MetaInsight {
@@ -87,12 +100,34 @@ export interface DailyReport {
   mode: AgentMode;
   summary: {
     spend: number;
+    spendUsd: number;
+    spendUah: number | null;
     impressions: number;
     clicks: number;
+    ctr: number;
+    cpm: number;
+    cpmUsd: number;
     purchases: number;
-    revenue: number;
-    cpa: number | null;
-    roas: number | null;
+    paidEvents: number;
+    renewals: number;
+    cancels: number;
+    netRevenue: number;
+    grossRevenue: number;
+    blendedCpa: number | null;
+    blendedCpaUsd: number | null;
+    blendedCpaUah: number | null;
+    blendedRoas: number | null;
+    cpaMessage?: string;
+    roasMessage?: string;
+  };
+  diagnostics: {
+    metaAccountTimezone: string;
+    reportTimezone: string;
+    metaSpendCurrency: string;
+    analyticsRevenueCurrency: string;
+    usdUahRate: number | null;
+    attributionMode: "entity" | "blended_daily";
+    dateAlignment: string;
   };
   attribution: AttributionHealth;
   metrics: EntityMetrics[];

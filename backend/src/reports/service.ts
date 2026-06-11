@@ -12,7 +12,7 @@ import {
   trimReportMetrics
 } from "../db/repository";
 import { fetchDailyInsights } from "../meta/client";
-import { summarizeMetrics } from "../metrics/calculator";
+import { summarizeBlendedMetrics } from "../metrics/calculator";
 import { evaluateRules } from "../rules/evaluator";
 import type { DailyReport, Env } from "../types";
 import { nowIso } from "../utils/date";
@@ -41,12 +41,15 @@ export async function runDailyReport(
 
     const metrics = attributePurchases(insights, analytics.purchases, analytics.health);
     const sortedMetrics = trimReportMetrics(metrics, 100);
-    const rules = evaluateRules(sortedMetrics);
+    const rules =
+      analytics.health.mode === "blended_daily" ? [] : evaluateRules(sortedMetrics);
     const warnings = [
       analytics.health.warning,
       insights.length === 0 ? "Meta returned no insights for this date." : undefined,
-      analytics.purchases.length === 0 ? "Analytics returned no purchases for this date." : undefined
+      analytics.summary.purchases === 0 ? "CPA unavailable: no purchases." : undefined,
+      summarizeBlendedMetrics(insights, analytics.summary, config.usdUahRate).roasMessage
     ].filter((value): value is string => Boolean(value));
+    const summary = summarizeBlendedMetrics(insights, analytics.summary, config.usdUahRate);
 
     const reportBase: Omit<DailyReport, "markdown"> = {
       id: crypto.randomUUID(),
@@ -54,7 +57,17 @@ export async function runDailyReport(
       date: reportDate,
       generatedAt: nowIso(),
       mode: config.mode,
-      summary: summarizeMetrics(metrics),
+      summary,
+      diagnostics: {
+        metaAccountTimezone: "Europe/Bucharest",
+        reportTimezone: config.reportTimezone,
+        metaSpendCurrency: config.metaSpendCurrency,
+        analyticsRevenueCurrency: config.analyticsRevenueCurrency,
+        usdUahRate: config.usdUahRate,
+        attributionMode: analytics.health.mode,
+        dateAlignment:
+          "Meta time_range since/until uses ad account timezone Europe/Bucharest; analytics uses user_commercial_daily.date for same YYYY-MM-DD"
+      },
       attribution: analytics.health,
       metrics: sortedMetrics,
       rules,

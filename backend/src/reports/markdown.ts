@@ -11,13 +11,53 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
   lines.push("");
   lines.push("## Summary");
   lines.push("");
-  lines.push(`- Spend: ${formatNumber(report.summary.spend)}`);
+  lines.push("### Meta");
+  lines.push("");
+  lines.push(`- Spend USD: ${formatNumber(report.summary.spendUsd)}`);
+  lines.push(`- Spend UAH: ${formatNullable(report.summary.spendUah)}`);
   lines.push(`- Impressions: ${formatNumber(report.summary.impressions)}`);
   lines.push(`- Clicks: ${formatNumber(report.summary.clicks)}`);
-  lines.push(`- Purchases: ${formatNumber(report.summary.purchases)}`);
-  lines.push(`- Revenue: ${formatNumber(report.summary.revenue)}`);
-  lines.push(`- CPA: ${formatNullable(report.summary.cpa)}`);
-  lines.push(`- ROAS: ${formatNullable(report.summary.roas)}`);
+  lines.push(`- CTR: ${formatNumber(report.summary.ctr)}`);
+  lines.push(`- CPM USD: ${formatNumber(report.summary.cpmUsd)}`);
+  lines.push("");
+  lines.push("### Analytics");
+  lines.push("");
+  lines.push(`- First purchases: ${formatNumber(report.summary.purchases)}`);
+  lines.push(`- Net revenue UAH: ${formatNumber(report.summary.netRevenue)}`);
+  lines.push("");
+  lines.push("### Blended");
+  lines.push("");
+  lines.push(`- Blended CPA USD: ${formatNullable(report.summary.blendedCpaUsd)}`);
+  lines.push(`- Blended CPA UAH: ${formatNullable(report.summary.blendedCpaUah)}`);
+  if (report.summary.cpaMessage) {
+    lines.push(`- ${report.summary.cpaMessage}`);
+  }
+  lines.push(`- Blended ROAS: ${formatNullable(report.summary.blendedRoas)}`);
+  if (report.summary.roasMessage) {
+    lines.push(`- ${report.summary.roasMessage}`);
+  }
+  lines.push("");
+
+  lines.push("## Operational Events Observed Today");
+  lines.push("");
+  lines.push(`- Paid events: ${formatNumber(report.summary.paidEvents)}`);
+  lines.push(`- Renewals observed: ${formatNumber(report.summary.renewals)}`);
+  lines.push(`- Cancels observed: ${formatNumber(report.summary.cancels)}`);
+  lines.push("");
+  lines.push(
+    "Renewals and cancels are daily account-level events, not cohort-attributed. They may belong to users acquired on previous dates."
+  );
+  lines.push("");
+
+  lines.push("## Diagnostics");
+  lines.push("");
+  lines.push(`- Meta account timezone: ${report.diagnostics.metaAccountTimezone}`);
+  lines.push(`- Report timezone: ${report.diagnostics.reportTimezone}`);
+  lines.push(`- Meta spend currency: ${report.diagnostics.metaSpendCurrency}`);
+  lines.push(`- Analytics revenue currency: ${report.diagnostics.analyticsRevenueCurrency}`);
+  lines.push(`- USD_UAH_RATE used: ${formatNullable(report.diagnostics.usdUahRate)}`);
+  lines.push(`- Attribution mode: ${report.diagnostics.attributionMode}`);
+  lines.push(`- Date alignment: ${report.diagnostics.dateAlignment}`);
   lines.push("");
 
   if (report.warnings.length > 0) {
@@ -31,6 +71,7 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
 
   lines.push("## Attribution");
   lines.push("");
+  lines.push(`- Mode: ${report.attribution.mode}`);
   lines.push(`- Available fields: ${formatList(report.attribution.availableFields)}`);
   lines.push(`- Missing fields: ${formatList(report.attribution.missingFields)}`);
   lines.push(`- Campaign attribution: ${yesNo(report.attribution.canAttributeByCampaign)}`);
@@ -40,17 +81,23 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
 
   lines.push("## Top Entities By Spend");
   lines.push("");
-  lines.push("| Level | Name | Spend | Purchases | CPA | CTR | CPM | CPC | Revenue | ROAS |");
-  lines.push("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+  lines.push("| Level | Name | Spend | Impressions | Clicks | CTR | CPM | CPC |");
+  lines.push("|---|---:|---:|---:|---:|---:|---:|---:|");
   for (const metric of report.metrics.slice(0, 20)) {
     lines.push(renderMetricRow(metric));
   }
   lines.push("");
 
-  lines.push("## Rule Recommendations");
-  lines.push("");
-  for (const rule of report.rules.slice(0, 20)) {
-    lines.push(renderRule(rule));
+  if (report.rules.length > 0) {
+    lines.push("## Rule Recommendations");
+    lines.push("");
+    for (const rule of report.rules.slice(0, 20)) {
+      lines.push(renderRule(rule));
+    }
+  } else {
+    lines.push("## Rule Recommendations");
+    lines.push("");
+    lines.push("- Entity-level rules disabled in blended daily mode.");
   }
 
   return lines.join("\n");
@@ -61,13 +108,11 @@ function renderMetricRow(metric: EntityMetrics): string {
     metric.level,
     escapeCell(metric.ad_name ?? metric.adset_name ?? metric.campaign_name ?? "unknown"),
     formatNumber(metric.spend),
-    formatNumber(metric.purchases),
-    formatNullable(metric.cpa),
+    formatNumber(metric.impressions),
+    formatNumber(metric.clicks),
     formatNumber(metric.ctr),
     formatNumber(metric.cpm),
-    formatNumber(metric.cpc),
-    formatNumber(metric.revenue),
-    formatNullable(metric.roas)
+    formatNumber(metric.cpc)
   ].join(" | ")} |`;
 }
 

@@ -161,10 +161,38 @@ If Wrangler returns Authentication error [code: 10000], update CLOUDFLARE_API_TO
 Optional analytics mapping vars:
 
 ```env
-ANALYTICS_PURCHASES_TABLE=purchases
-ANALYTICS_REVENUE_COLUMN=revenue
-ANALYTICS_PURCHASE_DATE_COLUMN=purchased_at
+ANALYTICS_PURCHASES_TABLE=user_commercial_daily
+ANALYTICS_REVENUE_COLUMN=net_revenue
+ANALYTICS_PURCHASE_DATE_COLUMN=date
 ```
+
+Currency and date alignment vars:
+
+```env
+META_SPEND_CURRENCY=USD
+ANALYTICS_REVENUE_CURRENCY=UAH
+REPORT_TIMEZONE=Europe/Bucharest
+USD_UAH_RATE=41.5
+```
+
+The MVP report uses blended daily attribution:
+
+- Meta spend is read in the ad account currency, currently USD.
+- Analytics revenue is read from `user_commercial_daily` in UAH.
+- Spend UAH is calculated as `spend_usd * USD_UAH_RATE`.
+- Blended CPA USD is `spend_usd / first_paid`.
+- Blended CPA UAH is `spend_uah / first_paid`.
+- Blended ROAS is `net_revenue_uah / spend_uah`.
+- Meta `time_range.since/until` uses the ad account timezone, currently `Europe/Bucharest`.
+- Analytics uses `user_commercial_daily.date` for the same `YYYY-MM-DD`.
+
+The current MVP is blended daily reporting, not cohort or LTV attribution:
+
+- `first_paid` is treated as first purchases for the report date.
+- `paid`, `renewal`, and `cancel` are operational daily account-level events.
+- Renewals and cancels may belong to users acquired on previous dates.
+- The MVP does not calculate renewal rate or cancel rate.
+- The MVP does not judge traffic quality from renewals or cancels.
 
 The analytics table is inspected for attribution fields:
 

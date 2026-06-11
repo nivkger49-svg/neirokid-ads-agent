@@ -1,5 +1,5 @@
 import type { AppConfig } from "../config";
-import type { AnalyticsPurchase, AttributionHealth, Env } from "../types";
+import type { AnalyticsDailySummary, AnalyticsPurchase, AttributionHealth, Env } from "../types";
 
 const attributionFields = [
   "utm_campaign",
@@ -20,7 +20,11 @@ export async function readPurchases(
   env: Env,
   config: AppConfig,
   date: string
-): Promise<{ purchases: AnalyticsPurchase[]; health: AttributionHealth }> {
+): Promise<{
+  purchases: AnalyticsPurchase[];
+  summary: AnalyticsDailySummary;
+  health: AttributionHealth;
+}> {
   const table = assertIdentifier(config.analyticsPurchasesTable, "ANALYTICS_PURCHASES_TABLE");
   const revenueColumn = assertIdentifier(config.analyticsRevenueColumn, "ANALYTICS_REVENUE_COLUMN");
   const dateColumn = assertIdentifier(
@@ -35,25 +39,27 @@ export async function readPurchases(
     throw new Error(`Analytics table ${table} is missing date column ${dateColumn}`);
   }
 
-  const selectable = [
-    columns.includes("id") ? "id" : `rowid AS id`,
-    `${dateColumn} AS purchased_at`,
-    columns.includes(revenueColumn) ? `${revenueColumn} AS revenue` : "0 AS revenue",
-    ...attributionFields
-      .filter((field) => columns.includes(field))
-      .map((field) => `${field} AS ${field}`)
-  ];
-
-  const sql = `
-    SELECT ${selectable.join(", ")}
+  const summarySql = `
+    SELECT
+      SUM(CASE WHEN first_paid = 1 THEN 1 ELSE 0 END) AS purchases,
+      SUM(CASE WHEN paid = 1 THEN 1 ELSE 0 END) AS paid_events,
+      SUM(CASE WHEN renewal = 1 THEN 1 ELSE 0 END) AS renewals,
+      SUM(CASE WHEN cancel = 1 THEN 1 ELSE 0 END) AS cancels,
+      SUM(COALESCE(${revenueColumn}, 0)) AS net_revenue,
+      SUM(COALESCE(gross_revenue, 0)) AS gross_revenue
     FROM ${table}
     WHERE date(${dateColumn}) = ?
   `;
 
-  const { results } = await env.ANALYTICS_DB.prepare(sql).bind(date).all<Record<string, unknown>>();
-  const purchases = (results ?? []).map(normalizePurchase);
+  const row = await env.ANALYTICS_DB.prepare(summarySql)
+    .bind(date)
+    .first<Record<string, unknown>>();
 
-  return { purchases, health };
+  return {
+    purchases: [],
+    summary: normalizeDailySummary(row),
+    health
+  };
 }
 
 async function readTableColumns(db: D1Database, table: string): Promise<string[]> {
@@ -74,10 +80,22 @@ function buildAttributionHealth(columns: string[]): AttributionHealth {
     canAttributeByAd,
     canAttributeByAdset,
     canAttributeByCampaign,
+    mode: availableFields.length === 0 ? "blended_daily" : "entity",
     warning:
       availableFields.length === 0
-        ? "No attribution fields found. Report can compare totals only."
+        ? "Attribution mode: blended daily. Campaign/adset/ad-level attribution is not available because analytics DB does not contain campaign_id/adset_id/ad_id/utm/fbclid/fbc/fbp."
         : undefined
+  };
+}
+
+function normalizeDailySummary(row: Record<string, unknown> | null): AnalyticsDailySummary {
+  return {
+    purchases: toNumber(row?.purchases),
+    paidEvents: toNumber(row?.paid_events),
+    renewals: toNumber(row?.renewals),
+    cancels: toNumber(row?.cancels),
+    netRevenue: toNumber(row?.net_revenue),
+    grossRevenue: toNumber(row?.gross_revenue)
   };
 }
 
@@ -104,6 +122,11 @@ function optionalString(value: unknown): string | undefined {
     return undefined;
   }
   return String(value);
+}
+
+function toNumber(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function assertIdentifier(value: string, label: string): string {
