@@ -15,7 +15,7 @@ import { fetchDailyInsights } from "../meta/client";
 import { summarizeBlendedMetrics } from "../metrics/calculator";
 import { evaluateRules } from "../rules/evaluator";
 import type { DailyReport, Env } from "../types";
-import { nowIso } from "../utils/date";
+import { getPreviousDate, nowIso } from "../utils/date";
 import { renderMarkdownReport } from "./markdown";
 
 export async function runDailyReport(
@@ -36,6 +36,11 @@ export async function runDailyReport(
       fetchDailyInsights(config, reportDate),
       readPurchases(env, config, reportDate)
     ]);
+    const previousDate = getPreviousDate(reportDate);
+    const [previousInsights, previousAnalytics] = await Promise.all([
+      fetchDailyInsights(config, previousDate),
+      readPurchases(env, config, previousDate)
+    ]);
 
     await saveMetaMetrics(env, runId, reportDate, insights);
 
@@ -50,6 +55,11 @@ export async function runDailyReport(
       summarizeBlendedMetrics(insights, analytics.summary, config.usdUahRate).roasMessage
     ].filter((value): value is string => Boolean(value));
     const summary = summarizeBlendedMetrics(insights, analytics.summary, config.usdUahRate);
+    const previousSummary = summarizeBlendedMetrics(
+      previousInsights,
+      previousAnalytics.summary,
+      config.usdUahRate
+    );
 
     const reportBase: Omit<DailyReport, "markdown"> = {
       id: crypto.randomUUID(),
@@ -58,6 +68,7 @@ export async function runDailyReport(
       generatedAt: nowIso(),
       mode: config.mode,
       summary,
+      executiveSummary: buildExecutiveSummary(summary, previousSummary, previousDate),
       diagnostics: {
         metaAccountTimezone: "Europe/Bucharest",
         reportTimezone: config.reportTimezone,
@@ -90,4 +101,104 @@ export async function runDailyReport(
     await logAgentEvent(env, "error", "Report run failed", { error: String(error) }, runId);
     throw error;
   }
+}
+
+type ReportSummary = DailyReport["summary"];
+
+function buildExecutiveSummary(
+  summary: ReportSummary,
+  previousSummary: ReportSummary,
+  previousDate: string
+): DailyReport["executiveSummary"] {
+  if (!hasComparisonBaseline(previousSummary)) {
+    return {
+      spendUsd: summary.spendUsd,
+      firstPurchases: summary.purchases,
+      cpaUsd: summary.blendedCpaUsd,
+      revenueUah: summary.netRevenue,
+      roas: summary.blendedRoas,
+      comparisonMessage: "No comparison available."
+    };
+  }
+
+  const spendChangePct = percentageChange(summary.spendUsd, previousSummary.spendUsd);
+  const purchasesChangePct = percentageChange(summary.purchases, previousSummary.purchases);
+  const revenueChangePct = percentageChange(summary.netRevenue, previousSummary.netRevenue);
+  const cpaChangePct = percentageChange(summary.blendedCpaUsd, previousSummary.blendedCpaUsd);
+  const status = comparePerformance(purchasesChangePct, revenueChangePct, cpaChangePct);
+
+  return {
+    spendUsd: summary.spendUsd,
+    firstPurchases: summary.purchases,
+    cpaUsd: summary.blendedCpaUsd,
+    revenueUah: summary.netRevenue,
+    roas: summary.blendedRoas,
+    comparison: {
+      previousDate,
+      spendChangePct,
+      purchasesChangePct,
+      revenueChangePct,
+      cpaChangePct,
+      statusIcon: status.icon,
+      statusLabel: status.label,
+      reason: status.reason
+    }
+  };
+}
+
+function hasComparisonBaseline(summary: ReportSummary): boolean {
+  return summary.spendUsd > 0 || summary.purchases > 0 || summary.netRevenue > 0;
+}
+
+function percentageChange(current: number | null, previous: number | null): number | null {
+  if (current === null || previous === null || previous === 0) {
+    return null;
+  }
+  return ((current - previous) / previous) * 100;
+}
+
+function comparePerformance(
+  purchasesChangePct: number | null,
+  revenueChangePct: number | null,
+  cpaChangePct: number | null
+): { icon: "🟢" | "🟡" | "🔴"; label: string; reason: string } {
+  const deadband = 5;
+  const purchasesDown = purchasesChangePct !== null && purchasesChangePct <= -deadband;
+  const purchasesUp = purchasesChangePct !== null && purchasesChangePct >= deadband;
+  const cpaUp = cpaChangePct !== null && cpaChangePct >= deadband;
+  const cpaDown = cpaChangePct !== null && cpaChangePct <= -deadband;
+  const revenueDown = revenueChangePct !== null && revenueChangePct <= -deadband;
+  const revenueUp = revenueChangePct !== null && revenueChangePct >= deadband;
+  const revenueStable =
+    revenueChangePct !== null && Math.abs(revenueChangePct) < deadband;
+
+  if (purchasesDown && cpaUp && revenueDown) {
+    return {
+      icon: "🔴",
+      label: "Worse than previous day",
+      reason: "purchases down, CPA up, and revenue down."
+    };
+  }
+
+  if (purchasesUp && cpaDown && revenueUp) {
+    return {
+      icon: "🟢",
+      label: "Better than previous day",
+      reason: "purchases up, CPA down, and revenue up."
+    };
+  }
+
+  if (purchasesDown && cpaUp && (revenueStable || revenueUp)) {
+    return {
+      icon: "🟡",
+      label: "Mixed performance",
+      reason: "purchases down and CPA up, but revenue stable."
+    };
+  }
+
+  return {
+    icon: "🟡",
+    label: "Mixed performance",
+    reason: "signals are mixed."
+  };
 }

@@ -51,6 +51,7 @@ neirokid-ads-agent/
 
 - `GET /health`
 - `POST /reports/run`
+- `POST /reports/send-telegram`
 - `GET /reports/latest`
 - `GET /reports/:date`
 
@@ -65,6 +66,9 @@ Set secrets:
 
 ```bash
 npx wrangler secret put META_ACCESS_TOKEN
+npx wrangler secret put REPORT_API_KEY
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_CHAT_ID
 ```
 
 Configure `META_AD_ACCOUNT_ID`, `META_API_VERSION`, D1 bindings, and the read-only analytics binding in `wrangler.toml`.
@@ -124,31 +128,37 @@ curl http://127.0.0.1:8787/health
 Run a report manually:
 
 ```bash
-curl -X POST "http://127.0.0.1:8787/reports/run"
+curl -X POST -H "x-api-key: XXX" "http://127.0.0.1:8787/reports/run"
 ```
 
 Run a report for a specific date:
 
 ```bash
-curl -X POST "http://127.0.0.1:8787/reports/run?date=2026-06-10"
+curl -X POST -H "x-api-key: XXX" "http://127.0.0.1:8787/reports/run?date=2026-06-10"
 ```
 
 View latest report as JSON:
 
 ```bash
-curl http://127.0.0.1:8787/reports/latest
+curl -H "x-api-key: XXX" http://127.0.0.1:8787/reports/latest
 ```
 
 View latest report as markdown:
 
 ```bash
-curl -H "Accept: text/plain" http://127.0.0.1:8787/reports/latest
+curl -H "x-api-key: XXX" -H "Accept: text/plain" http://127.0.0.1:8787/reports/latest
 ```
 
 View report by date:
 
 ```bash
-curl http://127.0.0.1:8787/reports/2026-06-10
+curl -H "Authorization: Bearer XXX" http://127.0.0.1:8787/reports/2026-06-10
+```
+
+Send a report to Telegram:
+
+```bash
+curl -X POST -H "x-api-key: XXX" "http://127.0.0.1:8787/reports/send-telegram?date=2026-06-10"
 ```
 
 Current preparation note:
@@ -174,6 +184,21 @@ ANALYTICS_REVENUE_CURRENCY=UAH
 REPORT_TIMEZONE=Europe/Bucharest
 USD_UAH_RATE=41.5
 ```
+
+Telegram vars:
+
+```env
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+```
+
+To get `TELEGRAM_CHAT_ID`:
+
+1. Send `/start` to the Telegram bot.
+2. Open `https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getUpdates`.
+3. Copy `message.chat.id` from the update response.
+
+The agent sends reports as plain text without `parse_mode` to avoid Markdown formatting failures. Long reports are split into chunks of up to 3500 characters.
 
 The MVP report uses blended daily attribution:
 
@@ -203,6 +228,29 @@ fbclid, fbc, fbp
 ```
 
 If these fields are missing, the report explicitly marks attribution as incomplete.
+
+## Report API Auth
+
+`/health` is public.
+
+Report endpoints require `REPORT_API_KEY`:
+
+- `POST /reports/run`
+- `POST /reports/send-telegram`
+- `GET /reports/latest`
+- `GET /reports/:date`
+
+Accepted headers:
+
+```txt
+x-api-key: <REPORT_API_KEY>
+Authorization: Bearer <REPORT_API_KEY>
+```
+
+Responses:
+
+- `401` when `REPORT_API_KEY` is not configured or the request has no key.
+- `403` when the request key is wrong.
 
 ## Database
 

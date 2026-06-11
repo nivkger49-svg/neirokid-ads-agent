@@ -9,6 +9,32 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
   lines.push(`Mode: ${report.mode}`);
   lines.push(`Generated: ${report.generatedAt}`);
   lines.push("");
+  if (report.executiveSummary) {
+    lines.push("## 📊 Executive Summary");
+    lines.push("");
+    lines.push(`- Spend USD: ${formatNumber(report.executiveSummary.spendUsd)}`);
+    lines.push(`- First Purchases: ${formatNumber(report.executiveSummary.firstPurchases)}`);
+    lines.push(`- CPA USD: ${formatNullable(report.executiveSummary.cpaUsd)}`);
+    lines.push(`- Revenue UAH: ${formatNumber(report.executiveSummary.revenueUah)}`);
+    lines.push(`- ROAS: ${formatNullable(report.executiveSummary.roas)}`);
+    lines.push("");
+    lines.push("### Trend vs Previous Day");
+    lines.push("");
+    if (report.executiveSummary.comparison) {
+      const comparison = report.executiveSummary.comparison;
+      lines.push(`- Spend: ${formatChange(comparison.spendChangePct)}`);
+      lines.push(`- Purchases: ${formatChange(comparison.purchasesChangePct)}`);
+      lines.push(`- CPA: ${formatChange(comparison.cpaChangePct)}`);
+      lines.push(`- Revenue: ${formatChange(comparison.revenueChangePct)}`);
+      lines.push("");
+      lines.push(`Status: ${comparison.statusIcon} ${comparison.statusLabel}`);
+      lines.push(`Reason: ${comparison.reason}`);
+    } else {
+      lines.push(report.executiveSummary.comparisonMessage ?? "No comparison available.");
+    }
+    lines.push("");
+  }
+
   lines.push("## Summary");
   lines.push("");
   lines.push("### Meta");
@@ -127,6 +153,14 @@ function formatNumber(value: number): string {
 function formatNullable(value: number | null): string {
   const rounded = roundMetric(value);
   return rounded === null ? "n/a" : String(rounded);
+}
+
+function formatChange(value: number | null): string {
+  const rounded = roundMetric(value);
+  if (rounded === null) {
+    return "n/a";
+  }
+  return `${rounded > 0 ? "+" : ""}${rounded}%`;
 }
 
 function formatList(values: string[]): string {

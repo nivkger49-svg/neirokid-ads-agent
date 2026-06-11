@@ -7,6 +7,9 @@ export interface Env {
   ANALYTICS_DB: D1Database;
   AGENT_MODE?: AgentMode;
   META_ACCESS_TOKEN?: string;
+  REPORT_API_KEY?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
   META_AD_ACCOUNT_ID?: string;
   META_API_VERSION?: string;
   REPORT_TIMEZONE?: string;
@@ -119,6 +122,24 @@ export interface DailyReport {
     blendedRoas: number | null;
     cpaMessage?: string;
     roasMessage?: string;
+  };
+  executiveSummary?: {
+    spendUsd: number;
+    firstPurchases: number;
+    cpaUsd: number | null;
+    revenueUah: number;
+    roas: number | null;
+    comparison?: {
+      previousDate: string;
+      spendChangePct: number | null;
+      purchasesChangePct: number | null;
+      revenueChangePct: number | null;
+      cpaChangePct: number | null;
+      statusIcon: "🟢" | "🟡" | "🔴";
+      statusLabel: string;
+      reason: string;
+    };
+    comparisonMessage?: string;
   };
   diagnostics: {
     metaAccountTimezone: string;
