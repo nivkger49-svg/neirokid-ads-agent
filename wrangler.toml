@@ -1,0 +1,27 @@
+name = "neirokid-ads-agent-worker"
+main = "backend/src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+AGENT_MODE = "report_only"
+META_API_VERSION = "v21.0"
+META_AD_ACCOUNT_ID = "act_REPLACE_WITH_META_AD_ACCOUNT_ID"
+REPORT_TIMEZONE = "Europe/Bucharest"
+ANALYTICS_PURCHASES_TABLE = "purchases"
+ANALYTICS_REVENUE_COLUMN = "revenue"
+ANALYTICS_PURCHASE_DATE_COLUMN = "purchased_at"
+
+[[d1_databases]]
+binding = "ADS_AGENT_DB"
+database_name = "neirokid_ads_agent_db"
+database_id = "f73f65db-77a9-477a-ac4a-83ce7dc7d93d"
+
+# Read-only analytics source. Use a separate read-only database/credential where possible.
+# The MVP code only performs SELECT/PRAGMA reads through this binding.
+[[d1_databases]]
+binding = "ANALYTICS_DB"
+database_name = "neirokid-analytics"
+database_id = "2647452d-ea46-4225-a616-b4037f83eec0"
+
+[triggers]
+crons = ["15 5 * * *"]

@@ -1,0 +1,214 @@
+# NeiroKid Ads Agent
+
+Isolated report-only Meta Ads analytics agent for NeiroKid.
+
+## Isolation Rule
+
+This project is fully isolated from the existing NeiroKid app.
+
+- Do not modify the existing NeiroKid app.
+- Do not import code from the existing NeiroKid app.
+- Do not write to NeiroKid production databases.
+- Do not change existing NeiroKid workers, frontend, backend, payments, subscriptions, analytics pipeline, or deploy flow.
+- The only allowed NeiroKid integration is read-only analytics access through `ANALYTICS_DB`.
+
+## MVP Scope
+
+The MVP is strictly `report_only`.
+
+Allowed:
+
+- read Meta Graph Marketing API insights using `ads_read`;
+- read NeiroKid analytics data in read-only mode;
+- calculate metrics;
+- store metrics, reports, logs, and errors in `ADS_AGENT_DB`;
+- generate markdown/JSON reports.
+
+Not allowed in MVP:
+
+- `ads_management`;
+- budget changes;
+- pause/resume ads, adsets, or campaigns;
+- campaign/ad/adset creation;
+- Telegram approval;
+- action execution;
+- AI decision-making.
+
+## Structure
+
+```txt
+neirokid-ads-agent/
+  backend/
+  frontend/
+  migrations/
+  package.json
+  wrangler.toml
+  .env.example
+  README.md
+```
+
+## Endpoints
+
+- `GET /health`
+- `POST /reports/run`
+- `GET /reports/latest`
+- `GET /reports/:date`
+
+## Setup
+
+```bash
+npm install
+npm run dev
+```
+
+Set secrets:
+
+```bash
+npx wrangler secret put META_ACCESS_TOKEN
+```
+
+Configure `META_AD_ACCOUNT_ID`, `META_API_VERSION`, D1 bindings, and the read-only analytics binding in `wrangler.toml`.
+
+## First Run Runbook
+
+Do not deploy the Worker until explicitly approved.
+
+Create the isolated ads-agent D1 database:
+
+```bash
+npx wrangler d1 create neirokid_ads_agent_db
+```
+
+Copy the returned `database_id` into `wrangler.toml`:
+
+```toml
+[[d1_databases]]
+binding = "ADS_AGENT_DB"
+database_name = "neirokid_ads_agent_db"
+database_id = "RETURNED_DATABASE_ID"
+```
+
+Configure the read-only analytics binding:
+
+```toml
+[[d1_databases]]
+binding = "ANALYTICS_DB"
+database_name = "READONLY_ANALYTICS_DATABASE_NAME"
+database_id = "READONLY_ANALYTICS_DATABASE_ID"
+```
+
+Apply migrations:
+
+```bash
+npx wrangler d1 migrations apply neirokid_ads_agent_db
+```
+
+Set the Meta read-only token:
+
+```bash
+npx wrangler secret put META_ACCESS_TOKEN
+```
+
+Start locally:
+
+```bash
+npm run dev
+```
+
+Check health:
+
+```bash
+curl http://127.0.0.1:8787/health
+```
+
+Run a report manually:
+
+```bash
+curl -X POST "http://127.0.0.1:8787/reports/run"
+```
+
+Run a report for a specific date:
+
+```bash
+curl -X POST "http://127.0.0.1:8787/reports/run?date=2026-06-10"
+```
+
+View latest report as JSON:
+
+```bash
+curl http://127.0.0.1:8787/reports/latest
+```
+
+View latest report as markdown:
+
+```bash
+curl -H "Accept: text/plain" http://127.0.0.1:8787/reports/latest
+```
+
+View report by date:
+
+```bash
+curl http://127.0.0.1:8787/reports/2026-06-10
+```
+
+Current preparation note:
+
+```txt
+Creating neirokid_ads_agent_db requires a Cloudflare API token with D1 create/edit permissions.
+If Wrangler returns Authentication error [code: 10000], update CLOUDFLARE_API_TOKEN permissions and rerun the create command.
+```
+
+Optional analytics mapping vars:
+
+```env
+ANALYTICS_PURCHASES_TABLE=purchases
+ANALYTICS_REVENUE_COLUMN=revenue
+ANALYTICS_PURCHASE_DATE_COLUMN=purchased_at
+```
+
+The analytics table is inspected for attribution fields:
+
+```txt
+utm_campaign, utm_content, utm_source, utm_medium,
+campaign_id, adset_id, ad_id,
+fbclid, fbc, fbp
+```
+
+If these fields are missing, the report explicitly marks attribution as incomplete.
+
+## Database
+
+`ADS_AGENT_DB` stores only ads-agent data:
+
+- Meta metrics;
+- report runs;
+- generated reports;
+- rule evaluations;
+- recommendations;
+- logs;
+- errors.
+
+The agent never writes to `ANALYTICS_DB`.
+
+## Cron
+
+The worker has a daily scheduled job:
+
+```toml
+[triggers]
+crons = ["15 5 * * *"]
+```
+
+## Modes
+
+Supported config values:
+
+- `report_only` - implemented and default;
+- `approval_required` - reserved for future use;
+- `limited_autopilot` - reserved for future use.
+
+Any Meta Ads mutation attempt must fail with:
+
+```txt
+Action executor disabled in report_only mode
+```
