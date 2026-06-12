@@ -54,6 +54,7 @@ neirokid-ads-agent/
 - `POST /reports/send-telegram`
 - `GET /reports/latest`
 - `GET /reports/:date`
+- `GET /meta/top?days=7&level=ad&sort=top_ctr`
 
 ## Setup
 
@@ -161,6 +162,27 @@ Send a report to Telegram:
 curl -X POST -H "x-api-key: XXX" "http://127.0.0.1:8787/reports/send-telegram?date=2026-06-10"
 ```
 
+View Meta-side entity history:
+
+```bash
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=7&level=ad"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=campaign&sort=top_spend"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=adset&sort=highest_clicks"
+curl -H "x-api-key: XXX" -H "Accept: text/plain" "http://127.0.0.1:8787/meta/top?days=30&level=ad&sort=lowest_cpc"
+```
+
+`/meta/top` reads only stored rows from `ADS_AGENT_DB.meta_daily_metrics`.
+It uses only the latest finished `report_run_id` per `report_date`, so repeated manual report runs do not double-count a date.
+
+Supported query params:
+
+- `days`: `1` to `365`, default `7`.
+- `level`: `campaign`, `adset`, or `ad`, default `ad`.
+- `sort`: `top_spend`, `top_ctr`, `lowest_cpc`, or `highest_clicks`, default `top_spend`.
+- `limit`: `1` to `100`, default `20`.
+
+This endpoint is Meta-side performance only. No purchase attribution.
+
 Current preparation note:
 
 ```txt
@@ -239,6 +261,7 @@ Report endpoints require `REPORT_API_KEY`:
 - `POST /reports/send-telegram`
 - `GET /reports/latest`
 - `GET /reports/:date`
+- `GET /meta/top`
 
 Accepted headers:
 
@@ -268,11 +291,46 @@ The agent never writes to `ANALYTICS_DB`.
 
 ## Cron
 
-The worker has a daily scheduled job:
+Daily Telegram report delivery is enabled only on `neirokid-ads-agent-worker`.
+
+The main NeiroKid app and workers do not participate in this cron.
 
 ```toml
 [triggers]
-crons = ["15 5 * * *"]
+crons = ["30 4 * * *", "30 5 * * *"]
+```
+
+Cloudflare cron runs in UTC. Two triggers cover daylight saving time for `Europe/Bucharest`.
+The scheduled handler checks that local time in `REPORT_TIMEZONE` is exactly `07:30` before sending.
+
+Behavior:
+
+- send time: `07:30 Europe/Bucharest`;
+- report date: yesterday in `REPORT_TIMEZONE`;
+- mode: `report_only` only;
+- flow: generate blended daily report, save to `ADS_AGENT_DB`, send to Telegram;
+- no HTTP call to `/reports/send-telegram` and no `REPORT_API_KEY` for the internal cron path;
+- no Meta write/mutation actions.
+
+Required Cloudflare secrets:
+
+```bash
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_CHAT_ID
+npx wrangler secret put META_ACCESS_TOKEN
+npx wrangler secret put REPORT_API_KEY
+```
+
+`REPORT_API_KEY` is required only for manual HTTP report endpoints.
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are required for cron delivery.
+
+If Telegram is not configured, the worker logs an error and skips delivery without crashing.
+If Meta or analytics are temporarily unavailable, the worker logs the error and does not send an empty report.
+
+Manual scheduled test locally:
+
+```bash
+npm run report:run
 ```
 
 ## Modes

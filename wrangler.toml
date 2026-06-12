@@ -26,5 +26,7 @@ binding = "ANALYTICS_DB"
 database_name = "neirokid-analytics"
 database_id = "2647452d-ea46-4225-a616-b4037f83eec0"
 
-# Cron is intentionally disabled for the first production deploy.
-# Enable it in a separate follow-up after /health, /reports/run, and /reports/latest pass.
+[triggers]
+# Cloudflare cron uses UTC. Two triggers cover DST for 07:30 Europe/Bucharest.
+# The scheduled handler verifies local time before sending.
+crons = ["30 4 * * *", "30 5 * * *"]

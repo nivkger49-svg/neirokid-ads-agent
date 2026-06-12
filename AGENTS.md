@@ -61,3 +61,21 @@
     `Attribution mode: blended daily.`
 
 13. Describe any architecture change before making it.
+
+14. Manual Telegram report send:
+
+    When the user asks to send a report (for example: "пришли отчет", "send report", "тестовая отправка"):
+
+    - worker URL: read `workerUrl` from `ops.json`;
+    - API key: read `REPORT_API_KEY` from `.dev.vars` (never print it);
+    - endpoint: `POST /reports/send-telegram`;
+    - date: use the user-provided `YYYY-MM-DD`, otherwise yesterday in `Europe/Bucharest`;
+    - preferred command: `./scripts/send-telegram-report.sh [YYYY-MM-DD]`;
+    - do not change `AGENT_MODE`;
+    - do not perform Meta mutations.
+
+    If production returns `403 Invalid report API key`, sync the secret once:
+
+    ```bash
+    printf '%s' "$(grep '^REPORT_API_KEY=' .dev.vars | cut -d= -f2-)" | npx wrangler secret put REPORT_API_KEY
+    ```

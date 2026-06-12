@@ -8,7 +8,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "report:run": "wrangler dev --test-scheduled"
+    "report:run": "wrangler dev --test-scheduled",
+    "report:send": "bash scripts/send-telegram-report.sh"
   },
   "dependencies": {},
   "devDependencies": {

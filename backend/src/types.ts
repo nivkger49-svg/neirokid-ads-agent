@@ -39,6 +39,38 @@ export interface MetaInsight {
   date_stop: string;
 }
 
+export type MetaTopSort = "top_spend" | "top_ctr" | "lowest_cpc" | "highest_clicks";
+
+export interface MetaTopEntity {
+  level: EntityLevel;
+  entityId: string;
+  entityName: string | null;
+  campaignId: string | null;
+  campaignName: string | null;
+  adsetId: string | null;
+  adsetName: string | null;
+  adId: string | null;
+  adName: string | null;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  cpm: number;
+  cpc: number | null;
+  activeDays: number;
+}
+
+export interface MetaTopReport {
+  ok: true;
+  days: number;
+  level: EntityLevel;
+  sort: MetaTopSort;
+  limit: number;
+  generatedAt: string;
+  note: "Meta-side performance only. No purchase attribution.";
+  rows: MetaTopEntity[];
+}
+
 export interface AnalyticsPurchase {
   id: string;
   purchased_at: string;

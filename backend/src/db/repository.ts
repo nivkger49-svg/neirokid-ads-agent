@@ -1,4 +1,14 @@
-import type { DailyReport, EntityMetrics, Env, MetaInsight, RuleEvaluation } from "../types";
+import type {
+  DailyReport,
+  EntityLevel,
+  EntityMetrics,
+  Env,
+  MetaInsight,
+  MetaTopEntity,
+  MetaTopReport,
+  MetaTopSort,
+  RuleEvaluation
+} from "../types";
 import { nowIso } from "../utils/date";
 
 export async function createReportRun(env: Env, reportDate: string): Promise<string> {
@@ -157,6 +167,94 @@ export async function getReportByDate(env: Env, date: string): Promise<StoredRep
   return row ? normalizeStoredReport(row) : null;
 }
 
+export async function getMetaTopReport(
+  env: Env,
+  options: {
+    days: number;
+    level: EntityLevel;
+    sort: MetaTopSort;
+    limit: number;
+  }
+): Promise<MetaTopReport> {
+  const rows = await env.ADS_AGENT_DB.prepare(
+    `WITH ranked_runs AS (
+       SELECT
+         id,
+         report_date,
+         ROW_NUMBER() OVER (
+           PARTITION BY report_date
+           ORDER BY COALESCE(finished_at, started_at) DESC, started_at DESC
+         ) AS rn
+       FROM report_runs
+       WHERE status = 'finished'
+         AND report_date >= date('now', ?)
+     ),
+     latest_runs AS (
+       SELECT id, report_date
+       FROM ranked_runs
+       WHERE rn = 1
+     ),
+     aggregated AS (
+       SELECT
+         m.level,
+         m.campaign_id,
+         m.campaign_name,
+         m.adset_id,
+         m.adset_name,
+         m.ad_id,
+         m.ad_name,
+         SUM(m.spend) AS spend,
+         SUM(m.impressions) AS impressions,
+         SUM(m.clicks) AS clicks,
+         COUNT(DISTINCT m.report_date) AS active_days
+       FROM meta_daily_metrics m
+       INNER JOIN latest_runs lr
+         ON lr.id = m.report_run_id
+        AND lr.report_date = m.report_date
+       WHERE m.level = ?
+       GROUP BY
+         m.level,
+         m.campaign_id,
+         m.campaign_name,
+         m.adset_id,
+         m.adset_name,
+         m.ad_id,
+         m.ad_name
+     )
+     SELECT
+       level,
+       campaign_id,
+       campaign_name,
+       adset_id,
+       adset_name,
+       ad_id,
+       ad_name,
+       spend,
+       impressions,
+       clicks,
+       active_days
+     FROM aggregated`
+  )
+    .bind(`-${Math.max(options.days - 1, 0)} days`, options.level)
+    .all<MetaTopRow>();
+
+  const normalizedRows = (rows.results ?? [])
+    .map((row) => normalizeMetaTopRow(row, options.level))
+    .sort((a, b) => compareMetaTopRows(a, b, options.sort))
+    .slice(0, options.limit);
+
+  return {
+    ok: true,
+    days: options.days,
+    level: options.level,
+    sort: options.sort,
+    limit: options.limit,
+    generatedAt: nowIso(),
+    note: "Meta-side performance only. No purchase attribution.",
+    rows: normalizedRows
+  };
+}
+
 export async function logAgentEvent(
   env: Env,
   level: "info" | "warn" | "error",
@@ -188,6 +286,20 @@ interface StoredReportRow {
   created_at: string;
 }
 
+interface MetaTopRow {
+  level: EntityLevel;
+  campaign_id: string | null;
+  campaign_name: string | null;
+  adset_id: string | null;
+  adset_name: string | null;
+  ad_id: string | null;
+  ad_name: string | null;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  active_days: number;
+}
+
 export interface StoredReport {
   id: string;
   runId: string;
@@ -210,4 +322,86 @@ function normalizeStoredReport(row: StoredReportRow): StoredReport {
 
 export function trimReportMetrics(metrics: EntityMetrics[], limit = 50): EntityMetrics[] {
   return [...metrics].sort((a, b) => b.spend - a.spend).slice(0, limit);
+}
+
+function normalizeMetaTopRow(row: MetaTopRow, level: EntityLevel): MetaTopEntity {
+  const spend = toNumber(row.spend);
+  const impressions = toInteger(row.impressions);
+  const clicks = toInteger(row.clicks);
+  const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0;
+  const cpm = impressions > 0 ? (spend / impressions) * 1000 : 0;
+  const cpc = clicks > 0 ? spend / clicks : null;
+
+  return {
+    level,
+    entityId: getMetaEntityId(row, level),
+    entityName: getMetaEntityName(row, level),
+    campaignId: row.campaign_id,
+    campaignName: row.campaign_name,
+    adsetId: row.adset_id,
+    adsetName: row.adset_name,
+    adId: row.ad_id,
+    adName: row.ad_name,
+    spend,
+    impressions,
+    clicks,
+    ctr,
+    cpm,
+    cpc,
+    activeDays: toInteger(row.active_days)
+  };
+}
+
+function compareMetaTopRows(a: MetaTopEntity, b: MetaTopEntity, sort: MetaTopSort): number {
+  if (sort === "top_ctr") {
+    return b.ctr - a.ctr || b.clicks - a.clicks || b.spend - a.spend;
+  }
+
+  if (sort === "lowest_cpc") {
+    if (a.cpc === null && b.cpc === null) {
+      return b.clicks - a.clicks;
+    }
+    if (a.cpc === null) {
+      return 1;
+    }
+    if (b.cpc === null) {
+      return -1;
+    }
+    return a.cpc - b.cpc || b.clicks - a.clicks;
+  }
+
+  if (sort === "highest_clicks") {
+    return b.clicks - a.clicks || b.spend - a.spend;
+  }
+
+  return b.spend - a.spend || b.clicks - a.clicks;
+}
+
+function getMetaEntityId(row: MetaTopRow, level: EntityLevel): string {
+  if (level === "ad") {
+    return row.ad_id ?? "unknown";
+  }
+  if (level === "adset") {
+    return row.adset_id ?? "unknown";
+  }
+  return row.campaign_id ?? "unknown";
+}
+
+function getMetaEntityName(row: MetaTopRow, level: EntityLevel): string | null {
+  if (level === "ad") {
+    return row.ad_name;
+  }
+  if (level === "adset") {
+    return row.adset_name;
+  }
+  return row.campaign_name;
+}
+
+function toNumber(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function toInteger(value: unknown): number {
+  return Math.trunc(toNumber(value));
 }
