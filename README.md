@@ -422,18 +422,21 @@ Required local env vars for actual Meta draft creation:
 ```env
 CREATIVE_LAUNCH_ENABLED=true
 CREATIVE_LAUNCH_DRY_RUN=false
+AD_ACCOUNT_TEST=
 META_MANAGEMENT_ACCESS_TOKEN=
 META_PAGE_ID=
 META_PIXEL_ID=
-META_OBJECTIVE=
-META_BID_STRATEGY=
-META_OPTIMIZATION_GOAL=
-META_BILLING_EVENT=
-META_CONVERSION_EVENT=
 META_TARGETING_JSON=
-AD_ACCOUNT_TEST=
-AD_ACCOUNT_SCALE1=
-AD_ACCOUNT_SCALE2=
+```
+
+Optional Meta launch defaults:
+
+```env
+META_OBJECTIVE=OUTCOME_SALES
+META_BID_STRATEGY=LOWEST_COST_WITH_BID_CAP
+META_OPTIMIZATION_GOAL=OFFSITE_CONVERSIONS
+META_BILLING_EVENT=IMPRESSIONS
+META_CONVERSION_EVENT=Purchase
 ```
 
 `META_MANAGEMENT_ACCESS_TOKEN` must be separate from the reporting token and must have `ads_management`.
@@ -443,7 +446,7 @@ Before any Meta write call, the CLI validates:
 - launch status is `PREVIEWED` or `DRAFT_FAILED`;
 - launch account exists in `AD_ACCOUNT_<ACCOUNT>`;
 - `CREATIVE_LAUNCH_ENABLED=true`;
-- required Meta env vars are present;
+- required Meta env vars are present: `AD_ACCOUNT_TEST`, `META_MANAGEMENT_ACCESS_TOKEN`, `META_PAGE_ID`, `META_PIXEL_ID`, `META_TARGETING_JSON`;
 - `META_TARGETING_JSON` is valid JSON;
 - all creative files exist inside `creatives/`.
 

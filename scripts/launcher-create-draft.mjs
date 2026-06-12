@@ -8,6 +8,13 @@ const creativesDir = join(rootDir, "creatives");
 const devVarsPath = join(rootDir, ".dev.vars");
 const wranglerPath = join(rootDir, "wrangler.toml");
 const opsPath = join(rootDir, "ops.json");
+const metaDefaults = {
+  META_OBJECTIVE: "OUTCOME_SALES",
+  META_BID_STRATEGY: "LOWEST_COST_WITH_BID_CAP",
+  META_OPTIMIZATION_GOAL: "OFFSITE_CONVERSIONS",
+  META_BILLING_EVENT: "IMPRESSIONS",
+  META_CONVERSION_EVENT: "Purchase"
+};
 
 main().catch((error) => {
   console.error(safeErrorMessage(error));
@@ -209,6 +216,7 @@ function createMetaClient(env, launchAccountId) {
   const pageId = env.META_PAGE_ID;
   const pixelId = env.META_PIXEL_ID;
   const targeting = JSON.parse(env.META_TARGETING_JSON);
+  const metaConfig = { ...metaDefaults, ...env };
 
   return {
     async uploadVideo(videoPath, name) {
@@ -222,7 +230,7 @@ function createMetaClient(env, launchAccountId) {
     createCampaign(name) {
       return metaPostForm(`${graphBase}/${adAccountId}/campaigns`, token, {
         name,
-        objective: env.META_OBJECTIVE,
+        objective: metaConfig.META_OBJECTIVE,
         status: "PAUSED",
         special_ad_categories: "[]"
       });
@@ -234,12 +242,12 @@ function createMetaClient(env, launchAccountId) {
         campaign_id: input.campaignId,
         daily_budget: String(input.dailyBudgetMinorUnits),
         bid_amount: String(input.bidCapMinorUnits),
-        bid_strategy: env.META_BID_STRATEGY,
-        billing_event: env.META_BILLING_EVENT,
-        optimization_goal: env.META_OPTIMIZATION_GOAL,
+        bid_strategy: metaConfig.META_BID_STRATEGY,
+        billing_event: metaConfig.META_BILLING_EVENT,
+        optimization_goal: metaConfig.META_OPTIMIZATION_GOAL,
         promoted_object: JSON.stringify({
           pixel_id: pixelId,
-          custom_event_type: env.META_CONVERSION_EVENT
+          custom_event_type: metaConfig.META_CONVERSION_EVENT
         }),
         targeting: JSON.stringify(targeting),
         status: "PAUSED"
@@ -302,13 +310,9 @@ async function metaFetch(url, token, body) {
 
 function validateManagementEnv(env) {
   const required = [
+    "AD_ACCOUNT_TEST",
     "META_PAGE_ID",
     "META_PIXEL_ID",
-    "META_OBJECTIVE",
-    "META_BID_STRATEGY",
-    "META_OPTIMIZATION_GOAL",
-    "META_BILLING_EVENT",
-    "META_CONVERSION_EVENT",
     "META_TARGETING_JSON",
     "META_MANAGEMENT_ACCESS_TOKEN"
   ];
