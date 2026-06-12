@@ -85,7 +85,7 @@ export function validateLaunchAccount(env, account) {
 }
 
 export function loadEnv() {
-  const env = { ...process.env };
+  const env = {};
   if (existsSync(wranglerPath)) {
     const lines = readFileSync(wranglerPath, "utf8").split(/\r?\n/);
     let inVars = false;
@@ -103,7 +103,7 @@ export function loadEnv() {
       }
       const match = trimmed.match(/^([A-Z0-9_]+)\s*=\s*"?(.*?)"?$/);
       if (match) {
-        env[match[1]] = env[match[1]] || match[2];
+        env[match[1]] = match[2];
       }
     }
   }
@@ -118,11 +118,11 @@ export function loadEnv() {
       if (index > 0) {
         const key = trimmed.slice(0, index);
         const value = trimmed.slice(index + 1);
-        env[key] = env[key] || value;
+        env[key] = value;
       }
     }
   }
-  return env;
+  return { ...env, ...process.env };
 }
 
 export function loadWorkerUrl(env) {
@@ -142,11 +142,21 @@ export async function workerPost(workerUrl, apiKey, path, body) {
     headers: { "content-type": "application/json", "x-api-key": apiKey },
     body: JSON.stringify(body)
   });
-  const payload = await response.json();
+  const payload = await readJsonResponse(response, "Worker API");
   if (!response.ok) {
     throw new Error(payload.error || `Worker API failed: ${response.status}`);
   }
   return payload;
+}
+
+async function readJsonResponse(response, label) {
+  const text = await response.text();
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    const preview = text.replace(/\s+/g, " ").slice(0, 160);
+    throw new Error(`${label} returned non-JSON response. HTTP ${response.status}. Body preview: ${preview}`);
+  }
 }
 
 export function parseArgs(args) {

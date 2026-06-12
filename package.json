@@ -12,6 +12,8 @@
     "report:send": "bash scripts/send-telegram-report.sh",
     "launch:preview": "node scripts/launch-preview.mjs",
     "launch:create-draft": "node scripts/launcher-create-draft.mjs",
+    "launch:resume": "node scripts/launcher-create-draft.mjs --resume true",
+    "launch:test-campaign-create": "node scripts/test-campaign-create.mjs",
     "launcher:create-draft": "node scripts/launcher-create-draft.mjs"
   },
   "dependencies": {},
