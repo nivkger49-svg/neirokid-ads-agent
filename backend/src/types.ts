@@ -1,16 +1,23 @@
 export type AgentMode = "report_only" | "approval_required" | "limited_autopilot";
 
 export type EntityLevel = "campaign" | "adset" | "ad";
+export type ReportAccountKey = "main" | "test";
 
 export interface Env {
   ADS_AGENT_DB: D1Database;
   ANALYTICS_DB: D1Database;
   AGENT_MODE?: AgentMode;
+  CREATIVE_LAUNCH_ENABLED?: string;
+  CREATIVE_LAUNCH_DRY_RUN?: string;
   META_ACCESS_TOKEN?: string;
   REPORT_API_KEY?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
   META_AD_ACCOUNT_ID?: string;
+  META_LAUNCH_AD_ACCOUNT_ID?: string;
+  AD_ACCOUNT_MAIN?: string;
+  AD_ACCOUNT_TEST?: string;
+  [key: `AD_ACCOUNT_${string}`]: string | undefined;
   META_API_VERSION?: string;
   REPORT_TIMEZONE?: string;
   META_SPEND_CURRENCY?: string;
@@ -22,6 +29,7 @@ export interface Env {
 }
 
 export interface MetaInsight {
+  account_id: string;
   level: EntityLevel;
   campaign_id?: string;
   campaign_name?: string;
@@ -63,12 +71,119 @@ export interface MetaTopEntity {
 export interface MetaTopReport {
   ok: true;
   days: number;
+  account: ReportAccountKey;
+  accountId: string;
   level: EntityLevel;
   sort: MetaTopSort;
   limit: number;
   generatedAt: string;
   note: "Meta-side performance only. No purchase attribution.";
   rows: MetaTopEntity[];
+}
+
+export type CreativeLaunchStatus =
+  | "PREVIEWED"
+  | "DRAFT_CREATING"
+  | "DRAFT_CREATED"
+  | "DRAFT_FAILED";
+
+export interface CreativeLaunchCreative {
+  name: string;
+  filename: string;
+}
+
+export interface CreativeLaunchRequest {
+  account?: string;
+  campaignName: string;
+  destinationUrl: string;
+  dailyBudgetUsd: number;
+  bidCapsUsd: number[];
+  creatives: CreativeLaunchCreative[];
+  primaryText: string;
+  headline: string;
+  cta: string;
+  status: "PAUSED";
+}
+
+export interface CreativeLaunchPreviewAdset {
+  name: string;
+  bidCapUsd: number;
+  bidCapMinorUnits: number;
+}
+
+export interface CreativeLaunchPreviewAd {
+  name: string;
+  creativeName: string;
+  filename: string;
+  bidCapUsd: number;
+  url: string;
+}
+
+export interface CreativeLaunchPreview {
+  account: string;
+  accountId: string;
+  campaignName: string;
+  destinationUrl: string;
+  cta: string;
+  dailyBudgetUsd: number;
+  dailyBudgetMinorUnits: number;
+  campaignsToCreate: 1;
+  adsetsToCreate: number;
+  adsToCreate: number;
+  bidCapsUsd: number[];
+  adsets: CreativeLaunchPreviewAdset[];
+  ads: CreativeLaunchPreviewAd[];
+  warnings: string[];
+  safety: {
+    status: "SAFE_PAUSED_DRAFT";
+    activeLaunchImpossible: true;
+    existingEntitiesUntouched: true;
+    metaWriteCallsInPreview: 0;
+  };
+  validation: {
+    ok: true;
+  };
+}
+
+export interface StoredCreativeLaunch {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  status: CreativeLaunchStatus;
+  account: string;
+  accountId: string;
+  campaignName: string;
+  destinationUrl: string;
+  dailyBudgetUsd: number;
+  bidCapsUsd: number[];
+  creatives: CreativeLaunchCreative[];
+  primaryText: string;
+  headline: string;
+  cta: string;
+  preview: CreativeLaunchPreview;
+  metaCampaignId: string | null;
+  errorMessage: string | null;
+}
+
+export interface CreativeLaunchActionInput {
+  actionType: string;
+  entityType: string;
+  entityName: string;
+  metaEntityId?: string | null;
+  status: "STARTED" | "SUCCEEDED" | "FAILED" | "SKIPPED";
+  request?: unknown;
+  response?: unknown;
+  errorMessage?: string | null;
+}
+
+export interface CreativeLaunchAction extends CreativeLaunchActionInput {
+  id: string;
+  launchId: string;
+  createdAt: string;
+}
+
+export interface CreativeLaunchDetails extends StoredCreativeLaunch {
+  actions: CreativeLaunchAction[];
 }
 
 export interface AnalyticsPurchase {
@@ -133,6 +248,8 @@ export interface DailyReport {
   date: string;
   generatedAt: string;
   mode: AgentMode;
+  account?: ReportAccountKey;
+  accountId?: string;
   summary: {
     spend: number;
     spendUsd: number;

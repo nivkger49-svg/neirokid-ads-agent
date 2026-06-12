@@ -9,7 +9,10 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "report:run": "wrangler dev --test-scheduled",
-    "report:send": "bash scripts/send-telegram-report.sh"
+    "report:send": "bash scripts/send-telegram-report.sh",
+    "launch:preview": "node scripts/launch-preview.mjs",
+    "launch:create-draft": "node scripts/launcher-create-draft.mjs",
+    "launcher:create-draft": "node scripts/launcher-create-draft.mjs"
   },
   "dependencies": {},
   "devDependencies": {

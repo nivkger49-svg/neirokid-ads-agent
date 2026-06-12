@@ -27,10 +27,16 @@ export async function runDailyReport(
     throw new Error(`Mode ${config.mode} is reserved for future use. MVP supports report_only only.`);
   }
 
-  const runId = await createReportRun(env, reportDate);
+  const runId = await createReportRun(env, reportDate, config.metaAdAccountId);
 
   try {
-    await logAgentEvent(env, "info", "Starting report run", { reportDate }, runId);
+    await logAgentEvent(
+      env,
+      "info",
+      "Starting report run",
+      { reportDate, account: config.account, accountId: config.metaAdAccountId },
+      runId
+    );
 
     const [insights, analytics] = await Promise.all([
       fetchDailyInsights(config, reportDate),
@@ -67,6 +73,8 @@ export async function runDailyReport(
       date: reportDate,
       generatedAt: nowIso(),
       mode: config.mode,
+      account: config.account,
+      accountId: config.metaAdAccountId,
       summary,
       executiveSummary: buildExecutiveSummary(summary, previousSummary, previousDate),
       diagnostics: {
@@ -93,7 +101,13 @@ export async function runDailyReport(
     await saveRuleEvaluations(env, runId, reportDate, rules);
     await saveDailyReport(env, report);
     await finishReportRun(env, runId);
-    await logAgentEvent(env, "info", "Finished report run", { reportDate }, runId);
+    await logAgentEvent(
+      env,
+      "info",
+      "Finished report run",
+      { reportDate, account: config.account, accountId: config.metaAdAccountId },
+      runId
+    );
 
     return report;
   } catch (error) {

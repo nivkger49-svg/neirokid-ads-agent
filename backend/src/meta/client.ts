@@ -16,6 +16,7 @@ interface MetaInsightsResponse {
 }
 
 const fields = [
+  "account_id",
   "campaign_id",
   "campaign_name",
   "adset_id",
@@ -57,7 +58,7 @@ async function fetchLevelInsights(
     }
 
     for (const row of payload.data ?? []) {
-      results.push(normalizeInsight(level, row));
+      results.push(normalizeInsight(config, level, row));
     }
 
     url = payload.paging?.next;
@@ -77,8 +78,9 @@ function buildInsightsUrl(config: AppConfig, level: EntityLevel, date: string): 
   return url.toString();
 }
 
-function normalizeInsight(level: EntityLevel, row: Record<string, string>): MetaInsight {
+function normalizeInsight(config: AppConfig, level: EntityLevel, row: Record<string, string>): MetaInsight {
   return {
+    account_id: normalizeAccountId(row.account_id ?? config.metaAdAccountId),
     level,
     campaign_id: row.campaign_id,
     campaign_name: row.campaign_name,
@@ -95,6 +97,10 @@ function normalizeInsight(level: EntityLevel, row: Record<string, string>): Meta
     date_start: row.date_start,
     date_stop: row.date_stop
   };
+}
+
+function normalizeAccountId(value: string): string {
+  return value.startsWith("act_") ? value : `act_${value}`;
 }
 
 function toNumber(value: string | undefined): number {

@@ -1,9 +1,25 @@
-import { getConfig, getOptionalConfig } from "./config";
-import { getLatestReport, getMetaTopReport, getReportByDate } from "./db/repository";
+import { getConfigForAccount, getOptionalConfig, resolveLaunchAccount } from "./config";
+import {
+  addCreativeLaunchAction,
+  createCreativeLaunch,
+  getCreativeLaunchDetails,
+  getLatestReport,
+  getMetaTopReport,
+  getReportByDate,
+  updateCreativeLaunchStatus
+} from "./db/repository";
 import { scheduled as runScheduled } from "./jobs/scheduled";
+import { buildLaunchPreview, parseLaunchRequest, ValidationError } from "./launches/preview";
 import { generateAndDeliverTelegramReport } from "./reports/delivery";
 import { runDailyReport } from "./reports/service";
-import type { EntityLevel, Env, MetaTopReport, MetaTopSort } from "./types";
+import type {
+  CreativeLaunchActionInput,
+  CreativeLaunchStatus,
+  EntityLevel,
+  Env,
+  MetaTopReport,
+  MetaTopSort
+} from "./types";
 import { getReportDate } from "./utils/date";
 import { jsonResponse, textResponse } from "./utils/http";
 
@@ -37,7 +53,9 @@ async function route(request: Request, env: Env): Promise<Response> {
       service: "neirokid-ads-agent",
       mode: config.mode,
       metaConfigured: Boolean(config.metaAdAccountId && config.metaAccessToken),
-      telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID)
+      telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+      creativeLaunchEnabled: env.CREATIVE_LAUNCH_ENABLED === "true",
+      creativeLaunchDryRun: env.CREATIVE_LAUNCH_DRY_RUN !== "false"
     });
   }
 
@@ -46,10 +64,33 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (authResponse) {
       return authResponse;
     }
-    const config = getConfig(env);
+    const config = getConfigForAccount(env, url.searchParams.get("account") ?? undefined);
     const date = getReportDate(url.searchParams.get("date") ?? undefined);
     const report = await runDailyReport(env, config, date);
     return jsonResponse(report);
+  }
+
+  if (request.method === "POST" && path === "/launches/preview") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+
+    try {
+      const plan = parseLaunchRequest(await request.json());
+      const launchAccount = resolveLaunchAccount(env, plan.account);
+      const preview = buildLaunchPreview(plan, launchAccount);
+      const launchId = await createCreativeLaunch(env, plan, preview, launchAccount);
+      return jsonResponse({
+        launchId,
+        ...preview
+      });
+    } catch (error) {
+      if (error instanceof ValidationError) {
+        return jsonResponse({ error: error.message }, { status: 400 });
+      }
+      throw error;
+    }
   }
 
   if (request.method === "POST" && path === "/reports/send-telegram") {
@@ -65,7 +106,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         { status: 500 }
       );
     }
-    const config = getConfig(env);
+    const config = getConfigForAccount(env, url.searchParams.get("account") ?? undefined);
     const date = getReportDate(url.searchParams.get("date") ?? undefined);
     const delivery = await generateAndDeliverTelegramReport(env, config, date);
     return jsonResponse({
@@ -80,7 +121,9 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (authResponse) {
       return authResponse;
     }
-    const report = await getLatestReport(env);
+    const config = getConfigForAccount(env, url.searchParams.get("account") ?? undefined);
+    const defaultConfig = getConfigForAccount(env, undefined);
+    const report = await getLatestReport(env, config.metaAdAccountId, defaultConfig.metaAdAccountId);
     if (!report) {
       return jsonResponse({ error: "No reports found" }, { status: 404 });
     }
@@ -95,7 +138,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return authResponse;
     }
 
-    const parsed = parseMetaTopParams(url.searchParams);
+    const parsed = parseMetaTopParams(env, url.searchParams);
     if ("error" in parsed) {
       return jsonResponse({ error: parsed.error }, { status: 400 });
     }
@@ -110,13 +153,68 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (authResponse) {
       return authResponse;
     }
-    const report = await getReportByDate(env, reportMatch[1]);
+    const config = getConfigForAccount(env, url.searchParams.get("account") ?? undefined);
+    const defaultConfig = getConfigForAccount(env, undefined);
+    const report = await getReportByDate(
+      env,
+      reportMatch[1],
+      config.metaAdAccountId,
+      defaultConfig.metaAdAccountId
+    );
     if (!report) {
       return jsonResponse({ error: "Report not found" }, { status: 404 });
     }
     return wantsMarkdown(request)
       ? textResponse(report.markdown)
       : jsonResponse(report.payload);
+  }
+
+  const launchMatch = path.match(/^\/launches\/([0-9a-f-]{36})$/i);
+  if (launchMatch) {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+
+    if (request.method === "GET") {
+      const launch = await getCreativeLaunchDetails(env, launchMatch[1]);
+      if (!launch) {
+        return jsonResponse({ error: "Launch not found" }, { status: 404 });
+      }
+      return jsonResponse(launch);
+    }
+
+    if (request.method === "PATCH") {
+      const body = (await request.json()) as Record<string, unknown>;
+      const status = body.status;
+      if (!isCreativeLaunchStatus(status)) {
+        return jsonResponse(
+          { error: "status must be one of: PREVIEWED, DRAFT_CREATING, DRAFT_CREATED, DRAFT_FAILED" },
+          { status: 400 }
+        );
+      }
+      await updateCreativeLaunchStatus(env, launchMatch[1], {
+        status,
+        metaCampaignId: typeof body.metaCampaignId === "string" ? body.metaCampaignId : null,
+        errorMessage: typeof body.errorMessage === "string" ? body.errorMessage : null
+      });
+      return jsonResponse({ ok: true, launchId: launchMatch[1], status });
+    }
+  }
+
+  const launchActionsMatch = path.match(/^\/launches\/([0-9a-f-]{36})\/actions$/i);
+  if (request.method === "POST" && launchActionsMatch) {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const body = (await request.json()) as CreativeLaunchActionInput;
+    const validationError = validateActionInput(body);
+    if (validationError) {
+      return jsonResponse({ error: validationError }, { status: 400 });
+    }
+    const actionId = await addCreativeLaunchAction(env, launchActionsMatch[1], body);
+    return jsonResponse({ ok: true, launchId: launchActionsMatch[1], actionId });
   }
 
   return jsonResponse({ error: "Not found" }, { status: 404 });
@@ -132,8 +230,16 @@ function wantsPlainText(request: Request): boolean {
   return accept.includes("text/plain");
 }
 
-function parseMetaTopParams(searchParams: URLSearchParams):
-  | { days: number; level: EntityLevel; sort: MetaTopSort; limit: number }
+function parseMetaTopParams(env: Env, searchParams: URLSearchParams):
+  | {
+      days: number;
+      account: "main" | "test";
+      accountId: string;
+      defaultAccountId: string;
+      level: EntityLevel;
+      sort: MetaTopSort;
+      limit: number;
+    }
   | { error: string } {
   const days = Number(searchParams.get("days") ?? 7);
   if (!Number.isInteger(days) || days < 1 || days > 365) {
@@ -155,7 +261,21 @@ function parseMetaTopParams(searchParams: URLSearchParams):
     return { error: "limit must be an integer between 1 and 100" };
   }
 
-  return { days, level, sort, limit };
+  try {
+    const config = getConfigForAccount(env, searchParams.get("account") ?? undefined);
+    const defaultConfig = getConfigForAccount(env, undefined);
+    return {
+      days,
+      account: config.account,
+      accountId: config.metaAdAccountId,
+      defaultAccountId: defaultConfig.metaAdAccountId,
+      level,
+      sort,
+      limit
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function isEntityLevel(value: string): value is EntityLevel {
@@ -169,6 +289,39 @@ function isMetaTopSort(value: string): value is MetaTopSort {
     value === "lowest_cpc" ||
     value === "highest_clicks"
   );
+}
+
+function isCreativeLaunchStatus(value: unknown): value is CreativeLaunchStatus {
+  return (
+    value === "PREVIEWED" ||
+    value === "DRAFT_CREATING" ||
+    value === "DRAFT_CREATED" ||
+    value === "DRAFT_FAILED"
+  );
+}
+
+function validateActionInput(value: CreativeLaunchActionInput): string | null {
+  if (!value || typeof value !== "object") {
+    return "Action payload must be an object.";
+  }
+  if (typeof value.actionType !== "string" || !value.actionType.trim()) {
+    return "actionType must be a non-empty string.";
+  }
+  if (typeof value.entityType !== "string" || !value.entityType.trim()) {
+    return "entityType must be a non-empty string.";
+  }
+  if (typeof value.entityName !== "string" || !value.entityName.trim()) {
+    return "entityName must be a non-empty string.";
+  }
+  if (
+    value.status !== "STARTED" &&
+    value.status !== "SUCCEEDED" &&
+    value.status !== "FAILED" &&
+    value.status !== "SKIPPED"
+  ) {
+    return "status must be one of: STARTED, SUCCEEDED, FAILED, SKIPPED.";
+  }
+  return null;
 }
 
 function renderMetaTopText(report: MetaTopReport): string {

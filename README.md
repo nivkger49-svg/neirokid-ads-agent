@@ -12,9 +12,9 @@ This project is fully isolated from the existing NeiroKid app.
 - Do not change existing NeiroKid workers, frontend, backend, payments, subscriptions, analytics pipeline, or deploy flow.
 - The only allowed NeiroKid integration is read-only analytics access through `ANALYTICS_DB`.
 
-## MVP Scope
+## Report MVP Scope
 
-The MVP is strictly `report_only`.
+The report engine is strictly `report_only`.
 
 Allowed:
 
@@ -33,6 +33,8 @@ Not allowed in MVP:
 - Telegram approval;
 - action execution;
 - AI decision-making.
+
+Bulk creative launch is a separate gated module. It does not change report mode and is disabled by default.
 
 ## Structure
 
@@ -55,6 +57,8 @@ neirokid-ads-agent/
 - `GET /reports/latest`
 - `GET /reports/:date`
 - `GET /meta/top?days=7&level=ad&sort=top_ctr`
+- `POST /launches/preview`
+- `GET /launches/:id`
 
 ## Setup
 
@@ -73,6 +77,22 @@ npx wrangler secret put TELEGRAM_CHAT_ID
 ```
 
 Configure `META_AD_ACCOUNT_ID`, `META_API_VERSION`, D1 bindings, and the read-only analytics binding in `wrangler.toml`.
+
+`META_AD_ACCOUNT_ID` remains the default report account. Named account selectors can be configured with:
+
+```env
+AD_ACCOUNT_MAIN=act_...
+AD_ACCOUNT_TEST=act_...
+AD_ACCOUNT_SCALE1=act_...
+AD_ACCOUNT_SCALE2=act_...
+META_LAUNCH_AD_ACCOUNT_ID=act_...
+```
+
+For MVP:
+
+- `main`: reports only;
+- any non-main `AD_ACCOUNT_*`: creative launch capable;
+- `test`: default creative launch account.
 
 ## First Run Runbook
 
@@ -130,6 +150,7 @@ Run a report manually:
 
 ```bash
 curl -X POST -H "x-api-key: XXX" "http://127.0.0.1:8787/reports/run"
+curl -X POST -H "x-api-key: XXX" "http://127.0.0.1:8787/reports/run?account=test"
 ```
 
 Run a report for a specific date:
@@ -142,6 +163,7 @@ View latest report as JSON:
 
 ```bash
 curl -H "x-api-key: XXX" http://127.0.0.1:8787/reports/latest
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/reports/latest?account=test"
 ```
 
 View latest report as markdown:
@@ -166,6 +188,7 @@ View Meta-side entity history:
 
 ```bash
 curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=7&level=ad"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=7&level=ad&account=test"
 curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=campaign&sort=top_spend"
 curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=adset&sort=highest_clicks"
 curl -H "x-api-key: XXX" -H "Accept: text/plain" "http://127.0.0.1:8787/meta/top?days=30&level=ad&sort=lowest_cpc"
@@ -182,6 +205,34 @@ Supported query params:
 - `limit`: `1` to `100`, default `20`.
 
 This endpoint is Meta-side performance only. No purchase attribution.
+
+Create a Bulk Bid Cap launch preview through the API:
+
+```bash
+curl -X POST -H "x-api-key: XXX" -H "Content-Type: application/json" \
+  "http://127.0.0.1:8787/launches/preview" \
+  --data '{
+    "account": "test",
+    "campaignName": "NeiroKid Test",
+    "destinationUrl": "https://neirobook.com",
+    "dailyBudgetUsd": 20,
+    "bidCapsUsd": [4, 5, 6],
+    "creatives": [
+      { "name": "NK-2026-001", "filename": "video1.mp4" },
+      { "name": "NK-2026-002", "filename": "video2.mp4" }
+    ],
+    "primaryText": "text",
+    "headline": "headline",
+    "cta": "LEARN_MORE",
+    "status": "PAUSED"
+  }'
+```
+
+Read a stored launch:
+
+```bash
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/launches/<launchId>"
+```
 
 Current preparation note:
 
@@ -262,6 +313,8 @@ Report endpoints require `REPORT_API_KEY`:
 - `GET /reports/latest`
 - `GET /reports/:date`
 - `GET /meta/top`
+- `POST /launches/preview`
+- `GET /launches/:id`
 
 Accepted headers:
 
@@ -286,8 +339,134 @@ Responses:
 - recommendations;
 - logs;
 - errors.
+- creative launch plans and action logs.
 
 The agent never writes to `ANALYTICS_DB`.
+
+## Bulk Bid Cap Launcher
+
+The launcher is split into two parts:
+
+- Cloudflare Worker: preview, launch plan storage, history, action logs, API.
+- Local Node.js CLI: reads local videos, uploads videos to Meta, creates PAUSED draft campaign/adsets/ads.
+
+The main NeiroKid app is not involved.
+
+Default safety flags:
+
+```env
+CREATIVE_LAUNCH_ENABLED=false
+CREATIVE_LAUNCH_DRY_RUN=true
+```
+
+`AGENT_MODE=report_only` remains unchanged for reports.
+
+Launch plans must use a non-main launch account such as `test`, `scale1`, or `scale2`.
+`account=main` is reports only and is rejected for creative launches.
+If `account` is omitted in a launch plan, the Worker uses `test`.
+
+Create `launch.yaml` from `launch.example.yaml`:
+
+```yaml
+account: test
+campaignName: NeiroKid Test June
+websiteUrl: https://neirobook.com
+budgetUsd: 20
+bidCapsUsd:
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+headline: NeiroKid
+primaryText: |
+  Текст объявления
+videos:
+  - video1.mp4
+  - video2.mp4
+  - video3.mp4
+cta: LEARN_MORE
+```
+
+Local videos must be placed under:
+
+```txt
+/Users/mister/Documents/neirokid-ads-agent/creatives
+```
+
+Files outside this directory are rejected before any Meta write calls. The `creatives/` directory is ignored by Git except for `.gitkeep`.
+`launch.yaml` is ignored by Git; `launch.example.yaml` is tracked.
+
+Preview from `launch.yaml`:
+
+```bash
+npm run launch:preview -- --config launch.yaml
+```
+
+Create a draft locally:
+
+```bash
+npm run launch:create-draft -- --config launch.yaml
+npm run launch:create-draft -- --launch-id <launchId>
+```
+
+For local testing against `wrangler dev`, override the Worker URL:
+
+```bash
+WORKER_URL=http://127.0.0.1:8787 npm run launch:preview -- --config launch.yaml
+WORKER_URL=http://127.0.0.1:8787 npm run launch:create-draft -- --launch-id <launchId>
+```
+
+Required local env vars for actual Meta draft creation:
+
+```env
+CREATIVE_LAUNCH_ENABLED=true
+CREATIVE_LAUNCH_DRY_RUN=false
+META_MANAGEMENT_ACCESS_TOKEN=
+META_PAGE_ID=
+META_PIXEL_ID=
+META_OBJECTIVE=
+META_BID_STRATEGY=
+META_OPTIMIZATION_GOAL=
+META_BILLING_EVENT=
+META_CONVERSION_EVENT=
+META_TARGETING_JSON=
+AD_ACCOUNT_TEST=
+AD_ACCOUNT_SCALE1=
+AD_ACCOUNT_SCALE2=
+```
+
+`META_MANAGEMENT_ACCESS_TOKEN` must be separate from the reporting token and must have `ads_management`.
+
+Before any Meta write call, the CLI validates:
+
+- launch status is `PREVIEWED` or `DRAFT_FAILED`;
+- launch account exists in `AD_ACCOUNT_<ACCOUNT>`;
+- `CREATIVE_LAUNCH_ENABLED=true`;
+- required Meta env vars are present;
+- `META_TARGETING_JSON` is valid JSON;
+- all creative files exist inside `creatives/`.
+
+If any validation fails, Meta calls = 0.
+
+The CLI only creates new entities:
+
+- upload video;
+- create campaign with `status=PAUSED`;
+- create adsets with `status=PAUSED`;
+- create ad creatives;
+- create ads with `status=PAUSED`.
+
+It never updates, pauses, activates, deletes, or changes budgets on existing Meta entities.
+
+Budgets and bid caps are converted to Meta minor units:
+
+```txt
+20 USD -> 2000
+4 USD -> 400
+```
+
+On partial failure, the CLI does not delete anything automatically. It stores `DRAFT_FAILED`, the safe error message, and all completed action logs.
 
 ## Cron
 

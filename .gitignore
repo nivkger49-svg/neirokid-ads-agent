@@ -6,3 +6,8 @@ node_modules/
 !.env.example
 dist/
 coverage/
+creatives/*
+!creatives/.gitkeep
+launch.yaml
+launch.*.yaml
+!launch.example.yaml
