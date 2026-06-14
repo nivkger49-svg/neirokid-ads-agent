@@ -20,6 +20,7 @@ export interface Env {
   [key: `AD_ACCOUNT_${string}`]: string | undefined;
   META_API_VERSION?: string;
   REPORT_TIMEZONE?: string;
+  SCHEDULED_REPORT_ACCOUNTS?: string;
   META_SPEND_CURRENCY?: string;
   ANALYTICS_REVENUE_CURRENCY?: string;
   USD_UAH_RATE?: string;
@@ -78,6 +79,23 @@ export type CreativeTopSort =
   | "highest_meta_purchases"
   | "highest_meta_roas";
 export type CreativeIdeaGroupBy = "hook" | "pain" | "angle" | "format" | "offer";
+export type DecisionLabel =
+  | "SCALE_CANDIDATE"
+  | "WATCH"
+  | "TEST_MORE"
+  | "CUT_CANDIDATE"
+  | "INSUFFICIENT_DATA";
+export type HealthClass = "excellent" | "good" | "watch" | "poor" | "insufficient_data";
+export type RiskLevel = "low" | "medium" | "high";
+
+export interface DecisionScoreFields {
+  healthScore: number;
+  healthClass: HealthClass;
+  decisionLabel: DecisionLabel;
+  riskScore: number;
+  riskLevel: RiskLevel;
+  reasons: string[];
+}
 
 export interface MetaTopEntity {
   level: EntityLevel;
@@ -100,6 +118,12 @@ export interface MetaTopEntity {
   metaPurchaseValue: number | null;
   metaRoas: number | null;
   activeDays: number;
+  healthScore: number;
+  healthClass: HealthClass;
+  decisionLabel: DecisionLabel;
+  riskScore: number;
+  riskLevel: RiskLevel;
+  reasons: string[];
 }
 
 export interface MetaTopReport {
@@ -186,6 +210,13 @@ export interface CreativePerformanceRow {
   metaPurchaseValue: number | null;
   metaRoas: number | null;
   activeDays: number;
+  healthScore: number;
+  healthClass: HealthClass;
+  decisionLabel: DecisionLabel;
+  riskScore: number;
+  riskLevel: RiskLevel;
+  creativeRiskScore: number;
+  reasons: string[];
 }
 
 export interface CreativeTopReport {
@@ -212,6 +243,13 @@ export interface CreativeIdeaRow {
   metaCpa: number | null;
   metaPurchaseValue: number | null;
   metaRoas: number | null;
+  healthScore: number;
+  healthClass: HealthClass;
+  decisionLabel: DecisionLabel;
+  riskScore: number;
+  riskLevel: RiskLevel;
+  creativeRiskScore: number;
+  reasons: string[];
 }
 
 export interface CreativeIdeaReport {
@@ -235,6 +273,10 @@ export interface BrainInsightsReport {
   topFormats: CreativeIdeaRow[];
   topOffers: CreativeIdeaRow[];
   weakThemes: CreativeIdeaRow[];
+  topScaleCandidates: CreativePerformanceRow[];
+  watchList: CreativePerformanceRow[];
+  cutCandidates: CreativePerformanceRow[];
+  creativeRisks: CreativePerformanceRow[];
   recommendations: Array<{
     type: "creative_brief";
     pain: string | null;
@@ -293,6 +335,8 @@ export interface CreativeLaunchPreviewAd {
   headline: string;
   description: string;
   primaryText: string;
+  copyVariantMode: "single_best";
+  copyVariants: CreativeLaunchVariant[];
   bidCapUsd: number;
   url: string;
 }

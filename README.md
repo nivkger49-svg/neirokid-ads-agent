@@ -35,6 +35,7 @@ Not allowed in MVP:
 - AI decision-making.
 
 Bulk creative launch is a separate gated module. It does not change report mode and is disabled by default.
+Default copy rule: copy variants must not multiply ads. First-test ad count is `videos * bidCaps`.
 
 ## Structure
 
@@ -93,6 +94,14 @@ For MVP:
 - `main`: reports only;
 - any non-main `AD_ACCOUNT_*`: creative launch capable;
 - `test`: default creative launch account.
+
+Scheduled Telegram reports run for both accounts by default:
+
+```env
+SCHEDULED_REPORT_ACCOUNTS=main,test
+```
+
+Cron sends separate report messages per account, so main and test metrics are not mixed.
 
 ## First Run Runbook
 
@@ -234,6 +243,47 @@ Brain v1 ranking rules:
 
 Brain v1 does not use NeiroKid internal purchases, revenue, ROAS, LTV, renewals, cancels, or cohorts.
 
+## Decision Score v1
+
+Decision Score v1 is a read-only scoring layer for Meta-side entities, creatives, and idea groups.
+
+It adds these fields to `/meta/top`, `/creative/top`, `/creative/ideas`, and `/brain/insights`:
+
+- `healthScore` and `healthClass`;
+- `decisionLabel`: `SCALE_CANDIDATE`, `WATCH`, `TEST_MORE`, `CUT_CANDIDATE`, or `INSUFFICIENT_DATA`;
+- `riskScore` and `riskLevel`;
+- `reasons`.
+
+Decision Score v1 uses only stored Meta-side fields:
+
+- spend, impressions, clicks, CTR, CPC, CPM;
+- Meta-attributed purchases, CPA, ROAS;
+- active days.
+
+It does not use NeiroKid internal purchases, revenue, LTV, renewals, cancels, or cohort attribution.
+
+Default thresholds are code defaults, not required env vars:
+
+- `targetMetaCpaUsd`: `8`;
+- `minClicksForDecision`: `30`;
+- `minPurchasesForCpaDecision`: `1`;
+- `highSpendNoPurchaseUsd`: `10`;
+- `lowCtrPercent`: `1.0`.
+
+When Meta purchase data is missing, Decision Score switches to traffic mode and includes `insufficient_purchase_data` in `reasons`.
+
+All labels are recommendations only. They do not create, pause, scale, reduce, update budgets, or execute any Meta mutation.
+
+`/brain/send-telegram` can send read-only Brain sections manually:
+
+- Top scale candidates;
+- Watch list;
+- Cut candidates;
+- Creative risks;
+- Next creative ideas.
+
+Cron behavior is unchanged.
+
 ## Creative Intake v2
 
 Creative Intake turns local video files into draft `creative_registry` records.
@@ -296,6 +346,57 @@ Creative Intake v2 derives:
 
 Temporary audio/transcript files are written under `.tmp/creative-intake/`, which is ignored by Git.
 The CLI reads only files inside `creatives/`. Video files remain ignored by Git.
+
+### One-command safe creative test flow
+
+Use this when you add new videos and want the system to carry them from Brain intake to a PAUSED launch draft.
+
+Preview only, no Worker writes and no Meta calls:
+
+```bash
+npm run flow:new-test -- --latest 2
+```
+
+Prepare the test, still with zero Meta calls:
+
+```bash
+npm run flow:new-test -- --mode prepare --latest 2 --budget-usd 5 --bid-caps 4,5
+```
+
+`prepare` does:
+
+1. scan the latest videos in `creatives/`;
+2. run Creative Intake v2;
+3. register approved creative cards in `creative_registry`;
+4. create a stored launch preview;
+5. show which `creativeId` will map to which generated ads.
+
+Ad count rule:
+
+```txt
+adsToCreate = videos * bidCaps
+```
+
+Copy variants are not multiplied into separate ads in the default launcher flow.
+For example, `2 videos x 2 bid caps = 4 ads`, not `12 ads`.
+The first-priority copy variant is used as the ad creative text in v1; the full copy set remains stored in the launch preview for future copy testing or a later Meta asset-feed mode.
+
+Create the actual draft only after explicit approval:
+
+```bash
+FLOW_DRAFT_CREATE_APPROVED=true npm run flow:new-test -- --mode draft --latest 2 --budget-usd 5 --bid-caps 4,5
+```
+
+`draft` creates only PAUSED Meta entities. It does not activate campaigns, adsets, or ads.
+After each ad is created, the launcher writes `creative_meta_mapping`:
+
+- `creative_id`
+- `campaign_id`
+- `adset_id`
+- `ad_id`
+- `meta_video_id`
+
+That mapping is what lets the Brain layer connect future Meta-side performance back to the original creative card.
 
 Create a Bulk Bid Cap launch preview through the API:
 
@@ -486,7 +587,7 @@ videos:
 cta: LEARN_MORE
 ```
 
-If `variants` are not provided, the launcher uses the default first-test copy matrix:
+If `variants` are not provided, the launcher uses the default first-test copy set:
 
 1. `behavior`
    - headline: `Менше істерик. Більше спокою.`
@@ -501,7 +602,16 @@ If `variants` are not provided, the launcher uses the default first-test copy ma
    - description: `Нейроігри для концентрації та уваги`
    - priority: `3`
 
-Each generated ad gets its own variant-specific `primaryText`, headline, description, and UTM content suffix.
+Default rule: copy variants do not create extra ads.
+Each generated ad uses the first-priority variant as its active copy, while all variants remain stored in the preview.
+
+This keeps the first creative test focused on video/idea and bid cap:
+
+```txt
+adsToCreate = videos * bidCaps
+```
+
+Do not switch back to separate-ads behavior unless the explicit goal is a copy matrix test.
 
 Local videos must be placed under:
 

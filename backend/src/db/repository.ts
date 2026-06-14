@@ -27,6 +27,7 @@ import type {
   MetaTopSort,
   RuleEvaluation
 } from "../types";
+import { calculateDecisionScore } from "../brain/decisionScore";
 import { nowIso } from "../utils/date";
 
 export async function createReportRun(
@@ -624,6 +625,22 @@ export async function getBrainInsightsReport(env: Env, days: number): Promise<Br
   const bestPain = topPains[0]?.value ?? null;
   const bestHook = topHooks[0]?.value ?? null;
   const bestFormat = topFormats[0]?.value ?? null;
+  const topScaleCandidates = performance
+    .filter((row) => row.decisionLabel === "SCALE_CANDIDATE")
+    .sort((a, b) => b.healthScore - a.healthScore || a.riskScore - b.riskScore)
+    .slice(0, 5);
+  const watchList = performance
+    .filter((row) => row.decisionLabel === "WATCH" || row.decisionLabel === "TEST_MORE")
+    .sort((a, b) => b.spend - a.spend || b.riskScore - a.riskScore)
+    .slice(0, 5);
+  const cutCandidates = performance
+    .filter((row) => row.decisionLabel === "CUT_CANDIDATE")
+    .sort((a, b) => b.riskScore - a.riskScore || b.spend - a.spend)
+    .slice(0, 5);
+  const creativeRisks = performance
+    .filter((row) => row.riskLevel === "high" || row.riskScore >= 60)
+    .sort((a, b) => b.riskScore - a.riskScore || b.spend - a.spend)
+    .slice(0, 5);
   const reasonParts = [
     bestPain ? `Pain "${bestPain}" is among the strongest themes by Meta-attributed CPA when purchase volume is sufficient, otherwise CTR/CPC.` : null,
     bestHook ? `Hook "${bestHook}" is a leading Meta-side signal.` : null,
@@ -641,6 +658,10 @@ export async function getBrainInsightsReport(env: Env, days: number): Promise<Br
     topFormats,
     topOffers,
     weakThemes,
+    topScaleCandidates,
+    watchList,
+    cutCandidates,
+    creativeRisks,
     recommendations: [
       {
         type: "creative_brief",
@@ -672,6 +693,18 @@ export function renderBrainInsightsText(report: BrainInsightsReport): string {
     "",
     "Weak themes:",
     ...renderIdeaList(report.weakThemes),
+    "",
+    "Top scale candidates:",
+    ...renderCreativeDecisionList(report.topScaleCandidates),
+    "",
+    "Watch list:",
+    ...renderCreativeDecisionList(report.watchList),
+    "",
+    "Cut candidates:",
+    ...renderCreativeDecisionList(report.cutCandidates),
+    "",
+    "Creative risks:",
+    ...renderCreativeDecisionList(report.creativeRisks),
     "",
     "Recommendations:",
     ...report.recommendations.map((recommendation) => `- ${recommendation.reason}`)
@@ -1003,9 +1036,21 @@ function normalizeCreativePerformanceRow(row: CreativePerformanceSqlRow): Creati
   const impressions = toInteger(row.impressions);
   const clicks = toInteger(row.clicks);
   const metaPurchases = toNumber(row.meta_purchases);
-  const metaPurchaseValue = toNumber(row.meta_purchase_value);
+  const rawMetaPurchaseValue = toNumber(row.meta_purchase_value);
   const hasPurchaseRows = toInteger(row.meta_purchase_rows) > 0;
   const hasPurchaseValueRows = toInteger(row.meta_purchase_value_rows) > 0;
+  const decision = calculateDecisionScore({
+    spend,
+    impressions,
+    clicks,
+    ctr: impressions > 0 ? (clicks / impressions) * 100 : 0,
+    cpc: clicks > 0 ? spend / clicks : null,
+    cpm: impressions > 0 ? (spend / impressions) * 1000 : 0,
+    metaPurchases: hasPurchaseRows ? metaPurchases : null,
+    metaCpa: hasPurchaseRows && metaPurchases > 0 ? spend / metaPurchases : null,
+    metaRoas: hasPurchaseValueRows && spend > 0 ? rawMetaPurchaseValue / spend : null,
+    activeDays: toInteger(row.active_days)
+  });
   return {
     creativeId: row.creative_id,
     title: row.title,
@@ -1022,9 +1067,16 @@ function normalizeCreativePerformanceRow(row: CreativePerformanceSqlRow): Creati
     cpm: impressions > 0 ? (spend / impressions) * 1000 : 0,
     metaPurchases: hasPurchaseRows ? metaPurchases : null,
     metaCpa: hasPurchaseRows && metaPurchases > 0 ? spend / metaPurchases : null,
-    metaPurchaseValue: hasPurchaseValueRows ? metaPurchaseValue : null,
-    metaRoas: hasPurchaseValueRows && spend > 0 ? metaPurchaseValue / spend : null,
-    activeDays: toInteger(row.active_days)
+    metaPurchaseValue: hasPurchaseValueRows ? rawMetaPurchaseValue : null,
+    metaRoas: hasPurchaseValueRows && spend > 0 ? rawMetaPurchaseValue / spend : null,
+    activeDays: toInteger(row.active_days),
+    healthScore: decision.healthScore,
+    healthClass: decision.healthClass,
+    decisionLabel: decision.decisionLabel,
+    riskScore: decision.riskScore,
+    riskLevel: decision.riskLevel,
+    creativeRiskScore: decision.riskScore,
+    reasons: decision.reasons
   };
 }
 
@@ -1071,6 +1123,7 @@ function aggregateIdeaRows(rows: CreativePerformanceRow[], groupBy: CreativeIdea
       metaPurchaseValue: number;
       hasMetaPurchases: boolean;
       hasMetaPurchaseValue: boolean;
+      activeDays: number;
     }
   >();
   for (const row of rows) {
@@ -1083,7 +1136,8 @@ function aggregateIdeaRows(rows: CreativePerformanceRow[], groupBy: CreativeIdea
       metaPurchases: 0,
       metaPurchaseValue: 0,
       hasMetaPurchases: false,
-      hasMetaPurchaseValue: false
+      hasMetaPurchaseValue: false,
+      activeDays: 0
     };
     current.creativeIds.add(row.creativeId);
     current.spend += row.spend;
@@ -1097,12 +1151,30 @@ function aggregateIdeaRows(rows: CreativePerformanceRow[], groupBy: CreativeIdea
       current.metaPurchaseValue += row.metaPurchaseValue;
       current.hasMetaPurchaseValue = true;
     }
+    current.activeDays = Math.max(current.activeDays, row.activeDays);
     groups.set(value, current);
   }
 
   return [...groups.entries()].map(([value, group]) => {
     const metaPurchases = group.hasMetaPurchases ? group.metaPurchases : null;
     const metaPurchaseValue = group.hasMetaPurchaseValue ? group.metaPurchaseValue : null;
+    const averageCtr = group.impressions > 0 ? (group.clicks / group.impressions) * 100 : 0;
+    const averageCpc = group.clicks > 0 ? group.spend / group.clicks : null;
+    const averageCpm = group.impressions > 0 ? (group.spend / group.impressions) * 1000 : 0;
+    const metaCpa = metaPurchases !== null && metaPurchases > 0 ? group.spend / metaPurchases : null;
+    const metaRoas = metaPurchaseValue !== null && group.spend > 0 ? metaPurchaseValue / group.spend : null;
+    const decision = calculateDecisionScore({
+      spend: group.spend,
+      impressions: group.impressions,
+      clicks: group.clicks,
+      ctr: averageCtr,
+      cpc: averageCpc,
+      cpm: averageCpm,
+      metaPurchases,
+      metaCpa,
+      metaRoas,
+      activeDays: group.activeDays
+    });
     return {
       groupBy,
       value,
@@ -1110,13 +1182,20 @@ function aggregateIdeaRows(rows: CreativePerformanceRow[], groupBy: CreativeIdea
       spend: group.spend,
       impressions: group.impressions,
       clicks: group.clicks,
-      averageCtr: group.impressions > 0 ? (group.clicks / group.impressions) * 100 : 0,
-      averageCpc: group.clicks > 0 ? group.spend / group.clicks : null,
-      averageCpm: group.impressions > 0 ? (group.spend / group.impressions) * 1000 : 0,
+      averageCtr,
+      averageCpc,
+      averageCpm,
       metaPurchases,
-      metaCpa: metaPurchases !== null && metaPurchases > 0 ? group.spend / metaPurchases : null,
+      metaCpa,
       metaPurchaseValue,
-      metaRoas: metaPurchaseValue !== null && group.spend > 0 ? metaPurchaseValue / group.spend : null
+      metaRoas,
+      healthScore: decision.healthScore,
+      healthClass: decision.healthClass,
+      decisionLabel: decision.decisionLabel,
+      riskScore: decision.riskScore,
+      riskLevel: decision.riskLevel,
+      creativeRiskScore: decision.riskScore,
+      reasons: decision.reasons
     };
   });
 }
@@ -1152,7 +1231,16 @@ function renderIdeaList(rows: CreativeIdeaRow[]): string[] {
     return ["- Not enough mapped creative performance data yet."];
   }
   return rows.map((row) =>
-    `- ${row.value}: creatives ${row.creatives}, Meta purchases ${formatNullable(row.metaPurchases)}, Meta CPA ${formatNullable(row.metaCpa)}, CTR ${formatNumber(row.averageCtr)}%, CPC ${row.averageCpc === null ? "n/a" : formatNumber(row.averageCpc)}, clicks ${row.clicks}`
+    `- ${row.value}: ${row.decisionLabel}, health ${row.healthScore}/${row.healthClass}, risk ${row.riskScore}/${row.riskLevel}, creatives ${row.creatives}, Meta purchases ${formatNullable(row.metaPurchases)}, Meta CPA ${formatNullable(row.metaCpa)}, CTR ${formatNumber(row.averageCtr)}%, CPC ${row.averageCpc === null ? "n/a" : formatNumber(row.averageCpc)}, clicks ${row.clicks}`
+  );
+}
+
+function renderCreativeDecisionList(rows: CreativePerformanceRow[]): string[] {
+  if (rows.length === 0) {
+    return ["- No matching creative candidates yet."];
+  }
+  return rows.map((row) =>
+    `- ${row.creativeId}: ${row.decisionLabel}, health ${row.healthScore}/${row.healthClass}, risk ${row.riskScore}/${row.riskLevel}, spend ${formatNumber(row.spend)}, Meta purchases ${formatNullable(row.metaPurchases)}, Meta CPA ${formatNullable(row.metaCpa)}. ${row.reasons.slice(0, 2).join(" ")}`
   );
 }
 
@@ -1161,12 +1249,29 @@ function normalizeMetaTopRow(row: MetaTopRow, level: EntityLevel): MetaTopEntity
   const impressions = toInteger(row.impressions);
   const clicks = toInteger(row.clicks);
   const metaPurchases = toNumber(row.meta_purchases);
-  const metaPurchaseValue = toNumber(row.meta_purchase_value);
+  const rawMetaPurchaseValue = toNumber(row.meta_purchase_value);
   const hasPurchaseRows = toInteger(row.meta_purchase_rows) > 0;
   const hasPurchaseValueRows = toInteger(row.meta_purchase_value_rows) > 0;
   const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0;
   const cpm = impressions > 0 ? (spend / impressions) * 1000 : 0;
   const cpc = clicks > 0 ? spend / clicks : null;
+
+  const metaPurchasesValue = hasPurchaseRows ? metaPurchases : null;
+  const metaPurchaseValue = hasPurchaseValueRows ? rawMetaPurchaseValue : null;
+  const metaCpa = hasPurchaseRows && metaPurchases > 0 ? spend / metaPurchases : null;
+  const metaRoas = hasPurchaseValueRows && spend > 0 ? rawMetaPurchaseValue / spend : null;
+  const decision = calculateDecisionScore({
+    spend,
+    impressions,
+    clicks,
+    ctr,
+    cpc,
+    cpm,
+    metaPurchases: metaPurchasesValue,
+    metaCpa,
+    metaRoas,
+    activeDays: toInteger(row.active_days)
+  });
 
   return {
     level,
@@ -1184,11 +1289,17 @@ function normalizeMetaTopRow(row: MetaTopRow, level: EntityLevel): MetaTopEntity
     ctr,
     cpm,
     cpc,
-    metaPurchases: hasPurchaseRows ? metaPurchases : null,
-    metaCpa: hasPurchaseRows && metaPurchases > 0 ? spend / metaPurchases : null,
-    metaPurchaseValue: hasPurchaseValueRows ? metaPurchaseValue : null,
-    metaRoas: hasPurchaseValueRows && spend > 0 ? metaPurchaseValue / spend : null,
-    activeDays: toInteger(row.active_days)
+    metaPurchases: metaPurchasesValue,
+    metaCpa,
+    metaPurchaseValue,
+    metaRoas,
+    activeDays: toInteger(row.active_days),
+    healthScore: decision.healthScore,
+    healthClass: decision.healthClass,
+    decisionLabel: decision.decisionLabel,
+    riskScore: decision.riskScore,
+    riskLevel: decision.riskLevel,
+    reasons: decision.reasons
   };
 }
 

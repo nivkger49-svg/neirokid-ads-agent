@@ -569,7 +569,7 @@ function renderMetaTopText(report: MetaTopReport): string {
     `Sort: ${report.sort}`,
     report.note,
     "",
-    "Rank | Name | ID | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days"
+    "Rank | Name | ID | Decision | Health | Risk | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days | Reasons"
   ];
 
   report.rows.forEach((row, index) => {
@@ -578,6 +578,9 @@ function renderMetaTopText(report: MetaTopReport): string {
         String(index + 1),
         row.entityName ?? "unknown",
         row.entityId,
+        row.decisionLabel,
+        `${row.healthScore}/${row.healthClass}`,
+        `${row.riskScore}/${row.riskLevel}`,
         formatNumber(row.spend),
         String(row.impressions),
         String(row.clicks),
@@ -588,7 +591,8 @@ function renderMetaTopText(report: MetaTopReport): string {
         row.metaCpa === null ? "insufficient data" : formatNumber(row.metaCpa),
         row.metaPurchaseValue === null ? "insufficient data" : formatNumber(row.metaPurchaseValue),
         row.metaRoas === null ? "insufficient data" : formatNumber(row.metaRoas),
-        String(row.activeDays)
+        String(row.activeDays),
+        row.reasons.slice(0, 2).join("; ")
       ].join(" | ")
     );
   });
@@ -603,7 +607,7 @@ function renderCreativeTopText(report: CreativeTopReport): string {
     `Sort: ${report.sort}`,
     report.note,
     "",
-    "Rank | Creative | Hook | Pain | Format | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days"
+    "Rank | Creative | Decision | Health | Risk | Hook | Pain | Format | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days | Reasons"
   ];
 
   report.rows.forEach((row, index) => {
@@ -611,6 +615,9 @@ function renderCreativeTopText(report: CreativeTopReport): string {
       [
         String(index + 1),
         row.creativeId,
+        row.decisionLabel,
+        `${row.healthScore}/${row.healthClass}`,
+        `${row.riskScore}/${row.riskLevel}`,
         row.hook ?? "",
         row.pain ?? "",
         row.format ?? "",
@@ -624,7 +631,8 @@ function renderCreativeTopText(report: CreativeTopReport): string {
         row.metaCpa === null ? "insufficient data" : formatNumber(row.metaCpa),
         row.metaPurchaseValue === null ? "insufficient data" : formatNumber(row.metaPurchaseValue),
         row.metaRoas === null ? "insufficient data" : formatNumber(row.metaRoas),
-        String(row.activeDays)
+        String(row.activeDays),
+        row.reasons.slice(0, 2).join("; ")
       ].join(" | ")
     );
   });
