@@ -1,4 +1,4 @@
-import { getConfig } from "../config";
+import { getConfigForAccount } from "../config";
 import { logAgentEvent } from "../db/repository";
 import { generateAndDeliverTelegramReport } from "../reports/delivery";
 import type { Env } from "../types";
@@ -31,22 +31,44 @@ export async function scheduled(_event: ScheduledEvent, env: Env): Promise<void>
   const reportDate = getYesterdayInTimezone(timezone, now);
 
   try {
-    const config = getConfig(env);
-
-    if (config.mode !== "report_only") {
-      console.log(`[cron] Skipping scheduled report: mode is ${config.mode}`);
-      return;
-    }
-
-    await safeLog(env, "info", "Starting scheduled Telegram report", { reportDate, timezone });
-
-    const delivery = await generateAndDeliverTelegramReport(env, config, reportDate);
-
-    await safeLog(env, "info", "Scheduled Telegram report sent", {
-      reportDate: delivery.date,
-      runId: delivery.report.runId
+    const accounts = scheduledReportAccounts(env);
+    await safeLog(env, "info", "Starting scheduled Telegram reports", {
+      reportDate,
+      timezone,
+      accounts
     });
-    console.log(`[cron] Telegram report sent for ${delivery.date}`);
+
+    for (const account of accounts) {
+      try {
+        const config = getConfigForAccount(env, account);
+
+        if (config.mode !== "report_only") {
+          console.log(`[cron] Skipping ${account} scheduled report: mode is ${config.mode}`);
+          continue;
+        }
+
+        const delivery = await generateAndDeliverTelegramReport(env, config, reportDate);
+
+        await safeLog(env, "info", "Scheduled Telegram report sent", {
+          account,
+          accountId: config.metaAdAccountId,
+          reportDate: delivery.date,
+          runId: delivery.report.runId
+        });
+        console.log(`[cron] Telegram report sent for ${delivery.date} account=${account}`);
+      } catch (accountError) {
+        const accountErrorMessage =
+          accountError instanceof Error ? accountError.message : String(accountError);
+        console.error(
+          `[cron] Scheduled Telegram report failed for ${reportDate} account=${account}: ${accountErrorMessage}`
+        );
+        await safeLog(env, "error", "Scheduled Telegram report failed for account", {
+          account,
+          reportDate,
+          error: accountErrorMessage
+        });
+      }
+    }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error(`[cron] Scheduled Telegram report failed for ${reportDate}: ${errorMessage}`);
@@ -55,6 +77,15 @@ export async function scheduled(_event: ScheduledEvent, env: Env): Promise<void>
       error: errorMessage
     });
   }
+}
+
+function scheduledReportAccounts(env: Env): string[] {
+  const raw = env.SCHEDULED_REPORT_ACCOUNTS ?? "main,test";
+  return raw
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .filter((value, index, array) => array.indexOf(value) === index);
 }
 
 async function safeLog(

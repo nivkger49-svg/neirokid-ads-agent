@@ -7,6 +7,9 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
   lines.push(`# NeiroKid Ads Report - ${report.date}`);
   lines.push("");
   lines.push(`Mode: ${report.mode}`);
+  if (report.account || report.accountId) {
+    lines.push(`Account: ${report.account ?? "unknown"} (${report.accountId ?? "unknown"})`);
+  }
   lines.push(`Generated: ${report.generatedAt}`);
   lines.push("");
   if (report.executiveSummary) {
