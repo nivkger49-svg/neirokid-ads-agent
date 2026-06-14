@@ -186,8 +186,8 @@ async function main() {
         const creative = await meta.createAdCreative({
           name: adCreativeName,
           videoId,
-          primaryText: launch.primaryText,
-          headline: launch.headline,
+          primaryText: ad.primaryText || launch.primaryText,
+          headline: ad.headline || launch.headline,
           cta: launch.cta,
           destinationUrl: ad.url
         });

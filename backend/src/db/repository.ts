@@ -6,6 +6,18 @@ import type {
   CreativeLaunchPreview,
   CreativeLaunchRequest,
   CreativeLaunchStatus,
+  CreativeIdeaGroupBy,
+  CreativeIdeaReport,
+  CreativeIdeaRow,
+  CreativeMetaMappingInput,
+  CreativeMetaMappingRecord,
+  CreativePerformanceRow,
+  CreativeRegistryInput,
+  CreativeRegistryRecord,
+  CreativeStatus,
+  CreativeTopReport,
+  CreativeTopSort,
+  BrainInsightsReport,
   EntityLevel,
   EntityMetrics,
   Env,
@@ -63,8 +75,11 @@ export async function saveMetaMetrics(
       `INSERT INTO meta_daily_metrics (
         id, report_run_id, report_date, account_id, level,
         campaign_id, campaign_name, adset_id, adset_name, ad_id, ad_name,
-        spend, impressions, clicks, ctr, cpm, cpc, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        spend, impressions, clicks, ctr, cpm, cpc,
+        actions_json, cost_per_action_type_json, action_values_json, purchase_roas_json,
+        meta_purchases, meta_purchase_value, meta_cpa, meta_roas,
+        created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         crypto.randomUUID(),
@@ -84,6 +99,14 @@ export async function saveMetaMetrics(
         insight.ctr,
         insight.cpm,
         insight.cpc,
+        insight.actions ? JSON.stringify(insight.actions) : null,
+        insight.cost_per_action_type ? JSON.stringify(insight.cost_per_action_type) : null,
+        insight.action_values ? JSON.stringify(insight.action_values) : null,
+        insight.purchase_roas ? JSON.stringify(insight.purchase_roas) : null,
+        insight.meta_purchases,
+        insight.meta_purchase_value,
+        insight.meta_cpa,
+        insight.meta_roas,
         nowIso()
       )
       .run();
@@ -239,6 +262,10 @@ export async function getMetaTopReport(
          SUM(m.spend) AS spend,
          SUM(m.impressions) AS impressions,
          SUM(m.clicks) AS clicks,
+         SUM(COALESCE(m.meta_purchases, 0)) AS meta_purchases,
+         SUM(COALESCE(m.meta_purchase_value, 0)) AS meta_purchase_value,
+         SUM(CASE WHEN m.meta_purchases IS NULL THEN 0 ELSE 1 END) AS meta_purchase_rows,
+         SUM(CASE WHEN m.meta_purchase_value IS NULL THEN 0 ELSE 1 END) AS meta_purchase_value_rows,
          COUNT(DISTINCT m.report_date) AS active_days
        FROM meta_daily_metrics m
        INNER JOIN latest_runs lr
@@ -267,6 +294,10 @@ export async function getMetaTopReport(
        spend,
        impressions,
        clicks,
+       meta_purchases,
+       meta_purchase_value,
+       meta_purchase_rows,
+       meta_purchase_value_rows,
        active_days
      FROM aggregated`
   )
@@ -297,7 +328,7 @@ export async function getMetaTopReport(
     sort: options.sort,
     limit: options.limit,
     generatedAt: nowIso(),
-    note: "Meta-side performance only. No purchase attribution.",
+    note: creativeIntelligenceNote,
     rows: normalizedRows
   };
 }
@@ -429,6 +460,225 @@ export async function updateCreativeLaunchStatus(
     .run();
 }
 
+export async function upsertCreativeRegistry(
+  env: Env,
+  input: CreativeRegistryInput
+): Promise<CreativeRegistryRecord> {
+  const now = nowIso();
+  const status = input.status ?? "READY";
+  await env.ADS_AGENT_DB.prepare(
+    `INSERT INTO creative_registry (
+       creative_id, created_at, updated_at, title, hook, pain, angle, format,
+       offer, cta, language, notes, status, source_file, meta_video_id
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(creative_id) DO UPDATE SET
+       updated_at = excluded.updated_at,
+       title = excluded.title,
+       hook = excluded.hook,
+       pain = excluded.pain,
+       angle = excluded.angle,
+       format = excluded.format,
+       offer = excluded.offer,
+       cta = excluded.cta,
+       language = excluded.language,
+       notes = excluded.notes,
+       status = excluded.status,
+       source_file = excluded.source_file,
+       meta_video_id = excluded.meta_video_id`
+  )
+    .bind(
+      input.creativeId,
+      now,
+      now,
+      input.title ?? null,
+      input.hook ?? null,
+      input.pain ?? null,
+      input.angle ?? null,
+      input.format ?? null,
+      input.offer ?? null,
+      input.cta ?? null,
+      input.language ?? null,
+      input.notes ?? null,
+      status,
+      input.sourceFile ?? null,
+      input.metaVideoId ?? null
+    )
+    .run();
+
+  const row = await env.ADS_AGENT_DB.prepare(
+    `SELECT creative_id, created_at, updated_at, title, hook, pain, angle, format,
+            offer, cta, language, notes, status, source_file, meta_video_id
+     FROM creative_registry
+     WHERE creative_id = ?`
+  )
+    .bind(input.creativeId)
+    .first<CreativeRegistryRow>();
+
+  if (!row) {
+    throw new Error("Creative registry write failed.");
+  }
+  return normalizeCreativeRegistry(row);
+}
+
+export async function getCreativeRegistry(
+  env: Env,
+  creativeId: string
+): Promise<CreativeRegistryRecord | null> {
+  const row = await env.ADS_AGENT_DB.prepare(
+    `SELECT creative_id, created_at, updated_at, title, hook, pain, angle, format,
+            offer, cta, language, notes, status, source_file, meta_video_id
+     FROM creative_registry
+     WHERE creative_id = ?`
+  )
+    .bind(creativeId)
+    .first<CreativeRegistryRow>();
+
+  return row ? normalizeCreativeRegistry(row) : null;
+}
+
+export async function createCreativeMetaMapping(
+  env: Env,
+  input: CreativeMetaMappingInput
+): Promise<CreativeMetaMappingRecord> {
+  const id = crypto.randomUUID();
+  await env.ADS_AGENT_DB.prepare(
+    `INSERT INTO creative_meta_mapping (
+       id, creative_id, campaign_id, adset_id, ad_id, meta_video_id, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      input.creativeId,
+      input.campaignId ?? null,
+      input.adsetId ?? null,
+      input.adId ?? null,
+      input.metaVideoId ?? null,
+      nowIso()
+    )
+    .run();
+
+  const row = await env.ADS_AGENT_DB.prepare(
+    `SELECT id, creative_id, campaign_id, adset_id, ad_id, meta_video_id, created_at
+     FROM creative_meta_mapping
+     WHERE id = ?`
+  )
+    .bind(id)
+    .first<CreativeMetaMappingRow>();
+
+  if (!row) {
+    throw new Error("Creative mapping write failed.");
+  }
+  return normalizeCreativeMetaMapping(row);
+}
+
+export async function getCreativeTopReport(
+  env: Env,
+  options: { days: number; sort: CreativeTopSort; limit: number }
+): Promise<CreativeTopReport> {
+  const rows = await getCreativePerformanceRows(env, options.days);
+  return {
+    ok: true,
+    days: options.days,
+    sort: options.sort,
+    limit: options.limit,
+    generatedAt: nowIso(),
+    note: creativeIntelligenceNote,
+    rows: rows.sort((a, b) => compareCreativeRows(a, b, options.sort)).slice(0, options.limit)
+  };
+}
+
+export async function getCreativeIdeaReport(
+  env: Env,
+  options: { days: number; groupBy: CreativeIdeaGroupBy; limit: number }
+): Promise<CreativeIdeaReport> {
+  const rows = aggregateIdeaRows(await getCreativePerformanceRows(env, options.days), options.groupBy)
+    .sort(compareIdeaRows)
+    .slice(0, options.limit);
+  return {
+    ok: true,
+    days: options.days,
+    groupBy: options.groupBy,
+    limit: options.limit,
+    generatedAt: nowIso(),
+    note: creativeIntelligenceNote,
+    rows
+  };
+}
+
+export async function getBrainInsightsReport(env: Env, days: number): Promise<BrainInsightsReport> {
+  const performance = await getCreativePerformanceRows(env, days);
+  const topHooks = aggregateIdeaRows(performance, "hook").sort(compareIdeaRows).slice(0, 5);
+  const topPains = aggregateIdeaRows(performance, "pain").sort(compareIdeaRows).slice(0, 5);
+  const topAngles = aggregateIdeaRows(performance, "angle").sort(compareIdeaRows).slice(0, 5);
+  const topFormats = aggregateIdeaRows(performance, "format").sort(compareIdeaRows).slice(0, 5);
+  const topOffers = aggregateIdeaRows(performance, "offer").sort(compareIdeaRows).slice(0, 5);
+  const weakThemes = [
+    ...aggregateIdeaRows(performance, "hook"),
+    ...aggregateIdeaRows(performance, "pain"),
+    ...aggregateIdeaRows(performance, "format")
+  ]
+    .filter((row) => row.clicks >= 10 || (row.metaPurchases ?? 0) >= minPurchasesForCpaSignal || row.spend > 0)
+    .sort(compareWeakIdeaRows)
+    .slice(0, 5);
+
+  const bestPain = topPains[0]?.value ?? null;
+  const bestHook = topHooks[0]?.value ?? null;
+  const bestFormat = topFormats[0]?.value ?? null;
+  const reasonParts = [
+    bestPain ? `Pain "${bestPain}" is among the strongest themes by Meta-attributed CPA when purchase volume is sufficient, otherwise CTR/CPC.` : null,
+    bestHook ? `Hook "${bestHook}" is a leading Meta-side signal.` : null,
+    bestFormat ? `Format "${bestFormat}" is leading by Meta CPA or secondary CTR/CPC signal.` : null
+  ].filter(Boolean);
+
+  return {
+    ok: true,
+    days,
+    generatedAt: nowIso(),
+    note: creativeIntelligenceNote,
+    topHooks,
+    topPains,
+    topAngles,
+    topFormats,
+    topOffers,
+    weakThemes,
+    recommendations: [
+      {
+        type: "creative_brief",
+        pain: bestPain,
+        hook: bestHook,
+        format: bestFormat,
+        reason: reasonParts.length > 0
+          ? `Create 5 new videos around this combination. ${reasonParts.join(" ")}`
+          : "Not enough mapped creative performance data yet. Register and map more creatives before making creative decisions."
+      }
+    ]
+  };
+}
+
+export function renderBrainInsightsText(report: BrainInsightsReport): string {
+  const lines = [
+    "Weekly Creative Intelligence",
+    `Days: ${report.days}`,
+    report.note,
+    "",
+    "Best hooks:",
+    ...renderIdeaList(report.topHooks),
+    "",
+    "Best pains:",
+    ...renderIdeaList(report.topPains),
+    "",
+    "Best formats:",
+    ...renderIdeaList(report.topFormats),
+    "",
+    "Weak themes:",
+    ...renderIdeaList(report.weakThemes),
+    "",
+    "Recommendations:",
+    ...report.recommendations.map((recommendation) => `- ${recommendation.reason}`)
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
 export async function logAgentEvent(
   env: Env,
   level: "info" | "warn" | "error",
@@ -471,6 +721,10 @@ interface MetaTopRow {
   spend: number;
   impressions: number;
   clicks: number;
+  meta_purchases: number | null;
+  meta_purchase_value: number | null;
+  meta_purchase_rows: number;
+  meta_purchase_value_rows: number;
   active_days: number;
 }
 
@@ -506,6 +760,52 @@ interface CreativeLaunchActionRow {
   request_json: string | null;
   response_json: string | null;
   error_message: string | null;
+}
+
+interface CreativeRegistryRow {
+  creative_id: string;
+  created_at: string;
+  updated_at: string;
+  title: string | null;
+  hook: string | null;
+  pain: string | null;
+  angle: string | null;
+  format: string | null;
+  offer: string | null;
+  cta: string | null;
+  language: string | null;
+  notes: string | null;
+  status: CreativeStatus;
+  source_file: string | null;
+  meta_video_id: string | null;
+}
+
+interface CreativeMetaMappingRow {
+  id: string;
+  creative_id: string;
+  campaign_id: string | null;
+  adset_id: string | null;
+  ad_id: string | null;
+  meta_video_id: string | null;
+  created_at: string;
+}
+
+interface CreativePerformanceSqlRow {
+  creative_id: string;
+  title: string | null;
+  hook: string | null;
+  pain: string | null;
+  angle: string | null;
+  format: string | null;
+  offer: string | null;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  meta_purchases: number | null;
+  meta_purchase_value: number | null;
+  meta_purchase_rows: number;
+  meta_purchase_value_rows: number;
+  active_days: number;
 }
 
 export interface StoredReport {
@@ -566,14 +866,304 @@ function normalizeCreativeLaunchAction(row: CreativeLaunchActionRow): CreativeLa
   };
 }
 
+function normalizeCreativeRegistry(row: CreativeRegistryRow): CreativeRegistryRecord {
+  return {
+    creativeId: row.creative_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    title: row.title,
+    hook: row.hook,
+    pain: row.pain,
+    angle: row.angle,
+    format: row.format,
+    offer: row.offer,
+    cta: row.cta,
+    language: row.language,
+    notes: row.notes,
+    status: row.status,
+    sourceFile: row.source_file,
+    metaVideoId: row.meta_video_id
+  };
+}
+
+function normalizeCreativeMetaMapping(row: CreativeMetaMappingRow): CreativeMetaMappingRecord {
+  return {
+    id: row.id,
+    creativeId: row.creative_id,
+    campaignId: row.campaign_id,
+    adsetId: row.adset_id,
+    adId: row.ad_id,
+    metaVideoId: row.meta_video_id,
+    createdAt: row.created_at
+  };
+}
+
 export function trimReportMetrics(metrics: EntityMetrics[], limit = 50): EntityMetrics[] {
   return [...metrics].sort((a, b) => b.spend - a.spend).slice(0, limit);
+}
+
+const creativeIntelligenceNote =
+  "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used." as const;
+
+const minClicksForCreativeSignal = 30;
+const minPurchasesForCpaSignal = 1;
+
+async function getCreativePerformanceRows(env: Env, days: number): Promise<CreativePerformanceRow[]> {
+  const rows = await env.ADS_AGENT_DB.prepare(
+    `WITH run_accounts AS (
+       SELECT
+         r.id,
+         r.report_date,
+         COALESCE(m.account_id, '') AS account_id,
+         ROW_NUMBER() OVER (
+           PARTITION BY r.report_date, COALESCE(m.account_id, '')
+           ORDER BY COALESCE(r.finished_at, r.started_at) DESC, r.started_at DESC
+         ) AS rn
+       FROM report_runs r
+       INNER JOIN meta_daily_metrics m
+         ON m.report_run_id = r.id
+        AND m.report_date = r.report_date
+       WHERE r.status = 'finished'
+         AND r.report_date >= date('now', ?)
+     ),
+     latest_runs AS (
+       SELECT id, report_date, account_id
+       FROM run_accounts
+       WHERE rn = 1
+     ),
+     mapped_metrics AS (
+       SELECT
+         cr.creative_id,
+         cr.title,
+         cr.hook,
+         cr.pain,
+         cr.angle,
+         cr.format,
+         cr.offer,
+         m.report_date,
+         MAX(m.spend) AS spend,
+         MAX(m.impressions) AS impressions,
+         MAX(m.clicks) AS clicks,
+         MAX(COALESCE(m.meta_purchases, 0)) AS meta_purchases,
+         MAX(COALESCE(m.meta_purchase_value, 0)) AS meta_purchase_value,
+         MAX(CASE WHEN m.meta_purchases IS NULL THEN 0 ELSE 1 END) AS meta_purchase_rows,
+         MAX(CASE WHEN m.meta_purchase_value IS NULL THEN 0 ELSE 1 END) AS meta_purchase_value_rows
+       FROM creative_registry cr
+       INNER JOIN creative_meta_mapping cmm
+         ON cmm.creative_id = cr.creative_id
+       INNER JOIN meta_daily_metrics m
+         ON (
+           (cmm.ad_id IS NOT NULL AND m.ad_id = cmm.ad_id)
+           OR (cmm.ad_id IS NULL AND cmm.adset_id IS NOT NULL AND m.adset_id = cmm.adset_id)
+           OR (cmm.ad_id IS NULL AND cmm.adset_id IS NULL AND cmm.campaign_id IS NOT NULL AND m.campaign_id = cmm.campaign_id)
+         )
+       INNER JOIN latest_runs lr
+         ON lr.id = m.report_run_id
+        AND lr.report_date = m.report_date
+        AND lr.account_id = COALESCE(m.account_id, '')
+       GROUP BY
+         cr.creative_id, cr.title, cr.hook, cr.pain, cr.angle, cr.format, cr.offer,
+         m.report_date, m.id
+     ),
+     aggregated AS (
+       SELECT
+         creative_id,
+         title,
+         hook,
+         pain,
+         angle,
+         format,
+         offer,
+         SUM(spend) AS spend,
+         SUM(impressions) AS impressions,
+         SUM(clicks) AS clicks,
+         SUM(meta_purchases) AS meta_purchases,
+         SUM(meta_purchase_value) AS meta_purchase_value,
+         SUM(meta_purchase_rows) AS meta_purchase_rows,
+         SUM(meta_purchase_value_rows) AS meta_purchase_value_rows,
+         COUNT(DISTINCT report_date) AS active_days
+       FROM mapped_metrics
+       GROUP BY creative_id, title, hook, pain, angle, format, offer
+     )
+     SELECT
+       creative_id, title, hook, pain, angle, format, offer,
+       spend, impressions, clicks,
+       meta_purchases, meta_purchase_value, meta_purchase_rows, meta_purchase_value_rows,
+       active_days
+     FROM aggregated`
+  )
+    .bind(`-${Math.max(days - 1, 0)} days`)
+    .all<CreativePerformanceSqlRow>();
+
+  return (rows.results ?? []).map(normalizeCreativePerformanceRow);
+}
+
+function normalizeCreativePerformanceRow(row: CreativePerformanceSqlRow): CreativePerformanceRow {
+  const spend = toNumber(row.spend);
+  const impressions = toInteger(row.impressions);
+  const clicks = toInteger(row.clicks);
+  const metaPurchases = toNumber(row.meta_purchases);
+  const metaPurchaseValue = toNumber(row.meta_purchase_value);
+  const hasPurchaseRows = toInteger(row.meta_purchase_rows) > 0;
+  const hasPurchaseValueRows = toInteger(row.meta_purchase_value_rows) > 0;
+  return {
+    creativeId: row.creative_id,
+    title: row.title,
+    hook: row.hook,
+    pain: row.pain,
+    angle: row.angle,
+    format: row.format,
+    offer: row.offer,
+    spend,
+    impressions,
+    clicks,
+    ctr: impressions > 0 ? (clicks / impressions) * 100 : 0,
+    cpc: clicks > 0 ? spend / clicks : null,
+    cpm: impressions > 0 ? (spend / impressions) * 1000 : 0,
+    metaPurchases: hasPurchaseRows ? metaPurchases : null,
+    metaCpa: hasPurchaseRows && metaPurchases > 0 ? spend / metaPurchases : null,
+    metaPurchaseValue: hasPurchaseValueRows ? metaPurchaseValue : null,
+    metaRoas: hasPurchaseValueRows && spend > 0 ? metaPurchaseValue / spend : null,
+    activeDays: toInteger(row.active_days)
+  };
+}
+
+function compareCreativeRows(a: CreativePerformanceRow, b: CreativePerformanceRow, sort: CreativeTopSort): number {
+  if (sort === "lowest_meta_cpa") {
+    return compareNullableAscending(a.metaCpa, b.metaCpa) || (b.metaPurchases ?? 0) - (a.metaPurchases ?? 0) || b.clicks - a.clicks;
+  }
+  if (sort === "highest_meta_purchases") {
+    return (b.metaPurchases ?? -1) - (a.metaPurchases ?? -1) || compareNullableAscending(a.metaCpa, b.metaCpa) || b.clicks - a.clicks;
+  }
+  if (sort === "highest_meta_roas") {
+    return (b.metaRoas ?? -1) - (a.metaRoas ?? -1) || (b.metaPurchases ?? 0) - (a.metaPurchases ?? 0) || b.clicks - a.clicks;
+  }
+  if (sort === "ctr") {
+    return b.ctr - a.ctr || b.clicks - a.clicks || b.spend - a.spend;
+  }
+  if (sort === "lowest_cpc") {
+    if (a.cpc === null && b.cpc === null) {
+      return b.clicks - a.clicks;
+    }
+    if (a.cpc === null) {
+      return 1;
+    }
+    if (b.cpc === null) {
+      return -1;
+    }
+    return a.cpc - b.cpc || b.clicks - a.clicks;
+  }
+  if (sort === "clicks") {
+    return b.clicks - a.clicks || b.ctr - a.ctr;
+  }
+  return b.spend - a.spend || b.clicks - a.clicks;
+}
+
+function aggregateIdeaRows(rows: CreativePerformanceRow[], groupBy: CreativeIdeaGroupBy): CreativeIdeaRow[] {
+  const groups = new Map<
+    string,
+    {
+      creativeIds: Set<string>;
+      spend: number;
+      impressions: number;
+      clicks: number;
+      metaPurchases: number;
+      metaPurchaseValue: number;
+      hasMetaPurchases: boolean;
+      hasMetaPurchaseValue: boolean;
+    }
+  >();
+  for (const row of rows) {
+    const value = (row[groupBy] ?? "").trim() || "Unspecified";
+    const current = groups.get(value) ?? {
+      creativeIds: new Set<string>(),
+      spend: 0,
+      impressions: 0,
+      clicks: 0,
+      metaPurchases: 0,
+      metaPurchaseValue: 0,
+      hasMetaPurchases: false,
+      hasMetaPurchaseValue: false
+    };
+    current.creativeIds.add(row.creativeId);
+    current.spend += row.spend;
+    current.impressions += row.impressions;
+    current.clicks += row.clicks;
+    if (row.metaPurchases !== null) {
+      current.metaPurchases += row.metaPurchases;
+      current.hasMetaPurchases = true;
+    }
+    if (row.metaPurchaseValue !== null) {
+      current.metaPurchaseValue += row.metaPurchaseValue;
+      current.hasMetaPurchaseValue = true;
+    }
+    groups.set(value, current);
+  }
+
+  return [...groups.entries()].map(([value, group]) => {
+    const metaPurchases = group.hasMetaPurchases ? group.metaPurchases : null;
+    const metaPurchaseValue = group.hasMetaPurchaseValue ? group.metaPurchaseValue : null;
+    return {
+      groupBy,
+      value,
+      creatives: group.creativeIds.size,
+      spend: group.spend,
+      impressions: group.impressions,
+      clicks: group.clicks,
+      averageCtr: group.impressions > 0 ? (group.clicks / group.impressions) * 100 : 0,
+      averageCpc: group.clicks > 0 ? group.spend / group.clicks : null,
+      averageCpm: group.impressions > 0 ? (group.spend / group.impressions) * 1000 : 0,
+      metaPurchases,
+      metaCpa: metaPurchases !== null && metaPurchases > 0 ? group.spend / metaPurchases : null,
+      metaPurchaseValue,
+      metaRoas: metaPurchaseValue !== null && group.spend > 0 ? metaPurchaseValue / group.spend : null
+    };
+  });
+}
+
+function compareIdeaRows(a: CreativeIdeaRow, b: CreativeIdeaRow): number {
+  const aHasCpaSignal = (a.metaPurchases ?? 0) >= minPurchasesForCpaSignal;
+  const bHasCpaSignal = (b.metaPurchases ?? 0) >= minPurchasesForCpaSignal;
+  if (aHasCpaSignal || bHasCpaSignal) {
+    if (!aHasCpaSignal) {
+      return 1;
+    }
+    if (!bHasCpaSignal) {
+      return -1;
+    }
+    return compareNullableAscending(a.metaCpa, b.metaCpa) || (b.metaPurchases ?? 0) - (a.metaPurchases ?? 0) || b.clicks - a.clicks;
+  }
+
+  const aHasClickSignal = a.clicks >= minClicksForCreativeSignal;
+  const bHasClickSignal = b.clicks >= minClicksForCreativeSignal;
+  if (aHasClickSignal || bHasClickSignal) {
+    if (!aHasClickSignal) {
+      return 1;
+    }
+    if (!bHasClickSignal) {
+      return -1;
+    }
+  }
+  return b.averageCtr - a.averageCtr || (a.averageCpc ?? Number.MAX_SAFE_INTEGER) - (b.averageCpc ?? Number.MAX_SAFE_INTEGER) || b.clicks - a.clicks;
+}
+
+function renderIdeaList(rows: CreativeIdeaRow[]): string[] {
+  if (rows.length === 0) {
+    return ["- Not enough mapped creative performance data yet."];
+  }
+  return rows.map((row) =>
+    `- ${row.value}: creatives ${row.creatives}, Meta purchases ${formatNullable(row.metaPurchases)}, Meta CPA ${formatNullable(row.metaCpa)}, CTR ${formatNumber(row.averageCtr)}%, CPC ${row.averageCpc === null ? "n/a" : formatNumber(row.averageCpc)}, clicks ${row.clicks}`
+  );
 }
 
 function normalizeMetaTopRow(row: MetaTopRow, level: EntityLevel): MetaTopEntity {
   const spend = toNumber(row.spend);
   const impressions = toInteger(row.impressions);
   const clicks = toInteger(row.clicks);
+  const metaPurchases = toNumber(row.meta_purchases);
+  const metaPurchaseValue = toNumber(row.meta_purchase_value);
+  const hasPurchaseRows = toInteger(row.meta_purchase_rows) > 0;
+  const hasPurchaseValueRows = toInteger(row.meta_purchase_value_rows) > 0;
   const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0;
   const cpm = impressions > 0 ? (spend / impressions) * 1000 : 0;
   const cpc = clicks > 0 ? spend / clicks : null;
@@ -594,11 +1184,27 @@ function normalizeMetaTopRow(row: MetaTopRow, level: EntityLevel): MetaTopEntity
     ctr,
     cpm,
     cpc,
+    metaPurchases: hasPurchaseRows ? metaPurchases : null,
+    metaCpa: hasPurchaseRows && metaPurchases > 0 ? spend / metaPurchases : null,
+    metaPurchaseValue: hasPurchaseValueRows ? metaPurchaseValue : null,
+    metaRoas: hasPurchaseValueRows && spend > 0 ? metaPurchaseValue / spend : null,
     activeDays: toInteger(row.active_days)
   };
 }
 
 function compareMetaTopRows(a: MetaTopEntity, b: MetaTopEntity, sort: MetaTopSort): number {
+  if (sort === "lowest_meta_cpa") {
+    return compareNullableAscending(a.metaCpa, b.metaCpa) || (b.metaPurchases ?? 0) - (a.metaPurchases ?? 0) || b.clicks - a.clicks;
+  }
+
+  if (sort === "highest_meta_purchases") {
+    return (b.metaPurchases ?? -1) - (a.metaPurchases ?? -1) || compareNullableAscending(a.metaCpa, b.metaCpa) || b.clicks - a.clicks;
+  }
+
+  if (sort === "highest_meta_roas") {
+    return (b.metaRoas ?? -1) - (a.metaRoas ?? -1) || (b.metaPurchases ?? 0) - (a.metaPurchases ?? 0) || b.clicks - a.clicks;
+  }
+
   if (sort === "top_ctr") {
     return b.ctr - a.ctr || b.clicks - a.clicks || b.spend - a.spend;
   }
@@ -621,6 +1227,48 @@ function compareMetaTopRows(a: MetaTopEntity, b: MetaTopEntity, sort: MetaTopSor
   }
 
   return b.spend - a.spend || b.clicks - a.clicks;
+}
+
+function compareWeakIdeaRows(a: CreativeIdeaRow, b: CreativeIdeaRow): number {
+  const aHasCpaSignal = (a.metaPurchases ?? 0) >= minPurchasesForCpaSignal;
+  const bHasCpaSignal = (b.metaPurchases ?? 0) >= minPurchasesForCpaSignal;
+  if (aHasCpaSignal || bHasCpaSignal) {
+    if (!aHasCpaSignal) {
+      return -1;
+    }
+    if (!bHasCpaSignal) {
+      return 1;
+    }
+    return compareNullableDescending(a.metaCpa, b.metaCpa) || (a.metaPurchases ?? 0) - (b.metaPurchases ?? 0);
+  }
+
+  return a.averageCtr - b.averageCtr || (b.averageCpc ?? 0) - (a.averageCpc ?? 0) || a.clicks - b.clicks;
+}
+
+function compareNullableAscending(a: number | null, b: number | null): number {
+  if (a === null && b === null) {
+    return 0;
+  }
+  if (a === null) {
+    return 1;
+  }
+  if (b === null) {
+    return -1;
+  }
+  return a - b;
+}
+
+function compareNullableDescending(a: number | null, b: number | null): number {
+  if (a === null && b === null) {
+    return 0;
+  }
+  if (a === null) {
+    return -1;
+  }
+  if (b === null) {
+    return 1;
+  }
+  return b - a;
 }
 
 function getMetaEntityId(row: MetaTopRow, level: EntityLevel): string {
@@ -650,6 +1298,16 @@ function toNumber(value: unknown): number {
 
 function toInteger(value: unknown): number {
   return Math.trunc(toNumber(value));
+}
+
+function formatNullable(value: number | null): string {
+  return value === null ? "insufficient data" : formatNumber(value);
+}
+
+function formatNumber(value: number): string {
+  return value.toLocaleString("en-US", {
+    maximumFractionDigits: 2
+  });
 }
 
 function redactLaunchLogPayload(value: unknown): unknown {

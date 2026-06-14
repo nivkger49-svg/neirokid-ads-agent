@@ -1,5 +1,6 @@
 node_modules/
 .wrangler/
+.models/
 .DS_Store
 .dev.vars
 .env
@@ -7,6 +8,7 @@ node_modules/
 !.env.example
 dist/
 coverage/
+.tmp/
 creatives/*
 !creatives/.gitkeep
 launch.yaml

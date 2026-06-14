@@ -191,20 +191,111 @@ curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=7&level=ad"
 curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=7&level=ad&account=test"
 curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=campaign&sort=top_spend"
 curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=adset&sort=highest_clicks"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=ad&sort=lowest_meta_cpa"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/meta/top?days=30&level=ad&sort=highest_meta_purchases"
 curl -H "x-api-key: XXX" -H "Accept: text/plain" "http://127.0.0.1:8787/meta/top?days=30&level=ad&sort=lowest_cpc"
 ```
 
 `/meta/top` reads only stored rows from `ADS_AGENT_DB.meta_daily_metrics`.
 It uses only the latest finished `report_run_id` per `report_date`, so repeated manual report runs do not double-count a date.
+It also includes Meta-attributed purchase signals when Meta Insights returns them:
+
+- `actions_json`
+- `cost_per_action_type_json`
+- `action_values_json`
+- `purchase_roas_json`
+- `meta_purchases`
+- `meta_purchase_value`
+- `meta_cpa`
+- `meta_roas`
 
 Supported query params:
 
 - `days`: `1` to `365`, default `7`.
 - `level`: `campaign`, `adset`, or `ad`, default `ad`.
-- `sort`: `top_spend`, `top_ctr`, `lowest_cpc`, or `highest_clicks`, default `top_spend`.
+- `sort`: `top_spend`, `top_ctr`, `lowest_cpc`, `highest_clicks`, `lowest_meta_cpa`, `highest_meta_purchases`, or `highest_meta_roas`, default `top_spend`.
 - `limit`: `1` to `100`, default `20`.
 
-This endpoint is Meta-side performance only. No purchase attribution.
+This endpoint is Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.
+
+Brain Layer endpoints:
+
+```bash
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/creative/top?days=30&sort=lowest_meta_cpa"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/creative/ideas?days=30&groupBy=hook"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/brain/insights?days=30"
+```
+
+Brain v1 ranking rules:
+
+- use Meta-attributed CPA when the row has at least `1` Meta purchase;
+- otherwise use CTR/CPC as a secondary signal after at least `30` clicks;
+- otherwise mark purchase metrics as `null` / insufficient data.
+
+Brain v1 does not use NeiroKid internal purchases, revenue, ROAS, LTV, renewals, cancels, or cohorts.
+
+## Creative Intake v2
+
+Creative Intake turns local video files into draft `creative_registry` records.
+The user only places videos in `creatives/`; transcript files, YAML files, and manual descriptions are not required.
+It does not perform Meta calls, does not change Launcher, and does not inspect video frames in v2.
+
+Supported local structure:
+
+```txt
+creatives/
+  NK-2026-001.mp4
+```
+
+Supported video extensions: `.mp4`, `.mov`, `.m4v`, `.webm`.
+
+Creative Intake v2 pipeline:
+
+1. scan `creatives/`;
+2. extract local WAV audio with `ffmpeg`;
+3. run local speech-to-text;
+4. infer `title`, `hook`, `pain`, `angle`, `format`, `offer`, `cta`, and `language`;
+5. calculate `confidenceScore`;
+6. show warnings when confidence is low;
+7. approve into `creative_registry`.
+
+Required local tools:
+
+- `ffmpeg`;
+- either `whisper` CLI, or `whisper.cpp` CLI as `whisper-cli` / `main`.
+
+For `whisper.cpp`, set:
+
+```env
+WHISPER_MODEL_PATH=/absolute/path/to/ggml-model.bin
+```
+
+If local STT is not configured, preview returns a low-confidence draft and warning instead of asking for transcript files.
+
+Preview draft creative cards:
+
+```bash
+npm run creative:intake:preview
+npm run creative:intake:preview -- --latest 2
+```
+
+Approve one creative into `creative_registry` through the protected Worker API:
+
+```bash
+npm run creative:intake:approve -- --creative-id NK-2026-001
+```
+
+Creative Intake v2 derives:
+
+- `creativeId` from filename;
+- `title`, `hook`, `pain`, `angle`, `format`, `language` from local STT transcript;
+- `offer` defaults to `Нейровправи`;
+- `cta` defaults to `LEARN_MORE`;
+- `status=READY` when confidence is at least `0.5`;
+- `status=IDEA` when confidence is low.
+
+Temporary audio/transcript files are written under `.tmp/creative-intake/`, which is ignored by Git.
+The CLI reads only files inside `creatives/`. Video files remain ignored by Git.
 
 Create a Bulk Bid Cap launch preview through the API:
 
@@ -214,7 +305,7 @@ curl -X POST -H "x-api-key: XXX" -H "Content-Type: application/json" \
   --data '{
     "account": "test",
     "campaignName": "NeiroKid Test",
-    "destinationUrl": "https://neirobook.com",
+    "destinationUrl": "https://mamabezkriku.com/public/vash-profil/",
     "dailyBudgetUsd": 20,
     "bidCapsUsd": [4, 5, 6],
     "creatives": [
@@ -313,6 +404,12 @@ Report endpoints require `REPORT_API_KEY`:
 - `GET /reports/latest`
 - `GET /reports/:date`
 - `GET /meta/top`
+- `POST /creative/register`
+- `GET /creative/:id`
+- `POST /creative/map-meta`
+- `GET /creative/top`
+- `GET /creative/ideas`
+- `GET /brain/insights`
 - `POST /launches/preview`
 - `GET /launches/:id`
 
@@ -340,6 +437,7 @@ Responses:
 - logs;
 - errors.
 - creative launch plans and action logs.
+- creative registry, creative-to-Meta mapping, and Brain Layer read models.
 
 The agent never writes to `ANALYTICS_DB`.
 
@@ -370,7 +468,7 @@ Create `launch.yaml` from `launch.example.yaml`:
 ```yaml
 account: test
 campaignName: NeiroKid Test June
-websiteUrl: https://neirobook.com
+websiteUrl: https://mamabezkriku.com/public/vash-profil/
 budgetUsd: 20
 bidCapsUsd:
   - 4
@@ -387,6 +485,23 @@ videos:
   - video3.mp4
 cta: LEARN_MORE
 ```
+
+If `variants` are not provided, the launcher uses the default first-test copy matrix:
+
+1. `behavior`
+   - headline: `Менше істерик. Більше спокою.`
+   - description: `Вправи для нервової системи дитини`
+   - priority: `1`
+2. `mom_result`
+   - headline: `10 хвилин на день, які змінюють поведінку`
+   - description: `Персональні нейровправи для дітей 3–12 років`
+   - priority: `2`
+3. `concentration`
+   - headline: `Ваша дитина швидко відволікається?`
+   - description: `Нейроігри для концентрації та уваги`
+   - priority: `3`
+
+Each generated ad gets its own variant-specific `primaryText`, headline, description, and UTM content suffix.
 
 Local videos must be placed under:
 

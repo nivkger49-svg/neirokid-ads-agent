@@ -1,20 +1,34 @@
 import { getConfigForAccount, getOptionalConfig, resolveLaunchAccount } from "./config";
 import {
   addCreativeLaunchAction,
+  createCreativeMetaMapping,
   createCreativeLaunch,
+  getBrainInsightsReport,
+  getCreativeIdeaReport,
   getCreativeLaunchDetails,
+  getCreativeRegistry,
+  getCreativeTopReport,
   getLatestReport,
   getMetaTopReport,
   getReportByDate,
-  updateCreativeLaunchStatus
+  renderBrainInsightsText,
+  updateCreativeLaunchStatus,
+  upsertCreativeRegistry
 } from "./db/repository";
 import { scheduled as runScheduled } from "./jobs/scheduled";
 import { buildLaunchPreview, parseLaunchRequest, ValidationError } from "./launches/preview";
 import { generateAndDeliverTelegramReport } from "./reports/delivery";
 import { runDailyReport } from "./reports/service";
+import { sendTelegramReport } from "./telegram/client";
 import type {
+  CreativeIdeaGroupBy,
   CreativeLaunchActionInput,
   CreativeLaunchStatus,
+  CreativeMetaMappingInput,
+  CreativeRegistryInput,
+  CreativeStatus,
+  CreativeTopReport,
+  CreativeTopSort,
   EntityLevel,
   Env,
   MetaTopReport,
@@ -147,6 +161,107 @@ async function route(request: Request, env: Env): Promise<Response> {
     return wantsPlainText(request) ? textResponse(renderMetaTopText(report)) : jsonResponse(report);
   }
 
+  if (request.method === "POST" && path === "/creative/register") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const parsed = parseCreativeRegistryInput(await request.json());
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const creative = await upsertCreativeRegistry(env, parsed);
+    return jsonResponse({ ok: true, creative });
+  }
+
+  const creativeMatch = path.match(/^\/creative\/([^/]+)$/);
+  if (request.method === "GET" && creativeMatch && !["top", "ideas"].includes(creativeMatch[1])) {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const creativeId = decodeURIComponent(creativeMatch[1]);
+    const creative = await getCreativeRegistry(env, creativeId);
+    if (!creative) {
+      return jsonResponse({ error: "Creative not found" }, { status: 404 });
+    }
+    return jsonResponse({ ok: true, creative });
+  }
+
+  if (request.method === "POST" && path === "/creative/map-meta") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const parsed = parseCreativeMetaMappingInput(await request.json());
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const mapping = await createCreativeMetaMapping(env, parsed);
+    return jsonResponse({ ok: true, mapping });
+  }
+
+  if (request.method === "GET" && path === "/creative/top") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const parsed = parseCreativeTopParams(url.searchParams);
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const report = await getCreativeTopReport(env, parsed);
+    return wantsPlainText(request) ? textResponse(renderCreativeTopText(report)) : jsonResponse(report);
+  }
+
+  if (request.method === "GET" && path === "/creative/ideas") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const parsed = parseCreativeIdeaParams(url.searchParams);
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const report = await getCreativeIdeaReport(env, parsed);
+    return jsonResponse(report);
+  }
+
+  if (request.method === "GET" && path === "/brain/insights") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const parsed = parseDaysLimit(url.searchParams, { defaultDays: 30, maxDays: 365 });
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const report = await getBrainInsightsReport(env, parsed.days);
+    return wantsPlainText(request) ? textResponse(renderBrainInsightsText(report)) : jsonResponse(report);
+  }
+
+  if (request.method === "POST" && path === "/brain/send-telegram") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
+      return jsonResponse(
+        {
+          error: "Telegram is not configured: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required."
+        },
+        { status: 500 }
+      );
+    }
+    const parsed = parseDaysLimit(url.searchParams, { defaultDays: 7, maxDays: 90 });
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const report = await getBrainInsightsReport(env, parsed.days);
+    await sendTelegramReport(env, renderBrainInsightsText(report));
+    return jsonResponse({ ok: true, sent: true, days: parsed.days });
+  }
+
   const reportMatch = path.match(/^\/reports\/(\d{4}-\d{2}-\d{2})$/);
   if (request.method === "GET" && reportMatch) {
     const authResponse = requireReportApiKey(request, env);
@@ -253,7 +368,7 @@ function parseMetaTopParams(env: Env, searchParams: URLSearchParams):
 
   const sort = searchParams.get("sort") ?? "top_spend";
   if (!isMetaTopSort(sort)) {
-    return { error: "sort must be one of: top_spend, top_ctr, lowest_cpc, highest_clicks" };
+    return { error: "sort must be one of: top_spend, top_ctr, lowest_cpc, highest_clicks, lowest_meta_cpa, highest_meta_purchases, highest_meta_roas" };
   }
 
   const limit = Number(searchParams.get("limit") ?? 20);
@@ -287,8 +402,130 @@ function isMetaTopSort(value: string): value is MetaTopSort {
     value === "top_spend" ||
     value === "top_ctr" ||
     value === "lowest_cpc" ||
-    value === "highest_clicks"
+    value === "highest_clicks" ||
+    value === "lowest_meta_cpa" ||
+    value === "highest_meta_purchases" ||
+    value === "highest_meta_roas"
   );
+}
+
+function isCreativeTopSort(value: string): value is CreativeTopSort {
+  return (
+    value === "ctr" ||
+    value === "lowest_cpc" ||
+    value === "spend" ||
+    value === "clicks" ||
+    value === "lowest_meta_cpa" ||
+    value === "highest_meta_purchases" ||
+    value === "highest_meta_roas"
+  );
+}
+
+function isCreativeIdeaGroupBy(value: string): value is CreativeIdeaGroupBy {
+  return value === "hook" || value === "pain" || value === "angle" || value === "format" || value === "offer";
+}
+
+function isCreativeStatus(value: string): value is CreativeStatus {
+  return value === "IDEA" || value === "READY" || value === "TESTING" || value === "WINNER" || value === "LOSER" || value === "ARCHIVED";
+}
+
+function parseCreativeRegistryInput(value: unknown): CreativeRegistryInput | { error: string } {
+  if (!value || typeof value !== "object") {
+    return { error: "Creative payload must be an object." };
+  }
+  const body = value as Record<string, unknown>;
+  const creativeId = readOptionalString(body.creativeId);
+  if (!creativeId) {
+    return { error: "creativeId is required." };
+  }
+  const status = readOptionalString(body.status);
+  if (status && !isCreativeStatus(status)) {
+    return { error: "status must be one of: IDEA, READY, TESTING, WINNER, LOSER, ARCHIVED." };
+  }
+  return {
+    creativeId,
+    title: readOptionalString(body.title),
+    hook: readOptionalString(body.hook),
+    pain: readOptionalString(body.pain),
+    angle: readOptionalString(body.angle),
+    format: readOptionalString(body.format),
+    offer: readOptionalString(body.offer),
+    cta: readOptionalString(body.cta),
+    language: readOptionalString(body.language),
+    notes: readOptionalString(body.notes),
+    status: status as CreativeStatus | undefined,
+    sourceFile: readOptionalString(body.sourceFile),
+    metaVideoId: readOptionalString(body.metaVideoId)
+  };
+}
+
+function parseCreativeMetaMappingInput(value: unknown): CreativeMetaMappingInput | { error: string } {
+  if (!value || typeof value !== "object") {
+    return { error: "Creative mapping payload must be an object." };
+  }
+  const body = value as Record<string, unknown>;
+  const creativeId = readOptionalString(body.creativeId);
+  if (!creativeId) {
+    return { error: "creativeId is required." };
+  }
+  const mapping = {
+    creativeId,
+    campaignId: readOptionalString(body.campaignId),
+    adsetId: readOptionalString(body.adsetId),
+    adId: readOptionalString(body.adId),
+    metaVideoId: readOptionalString(body.metaVideoId)
+  };
+  if (!mapping.campaignId && !mapping.adsetId && !mapping.adId && !mapping.metaVideoId) {
+    return { error: "At least one of campaignId, adsetId, adId, metaVideoId is required." };
+  }
+  return mapping;
+}
+
+function parseCreativeTopParams(searchParams: URLSearchParams):
+  | { days: number; sort: CreativeTopSort; limit: number }
+  | { error: string } {
+  const parsed = parseDaysLimit(searchParams, { defaultDays: 30, maxDays: 365 });
+  if ("error" in parsed) {
+    return parsed;
+  }
+  const sort = searchParams.get("sort") ?? "ctr";
+  if (!isCreativeTopSort(sort)) {
+    return { error: "sort must be one of: ctr, lowest_cpc, spend, clicks, lowest_meta_cpa, highest_meta_purchases, highest_meta_roas" };
+  }
+  return { ...parsed, sort };
+}
+
+function parseCreativeIdeaParams(searchParams: URLSearchParams):
+  | { days: number; groupBy: CreativeIdeaGroupBy; limit: number }
+  | { error: string } {
+  const parsed = parseDaysLimit(searchParams, { defaultDays: 30, maxDays: 365 });
+  if ("error" in parsed) {
+    return parsed;
+  }
+  const groupBy = searchParams.get("groupBy") ?? "hook";
+  if (!isCreativeIdeaGroupBy(groupBy)) {
+    return { error: "groupBy must be one of: hook, pain, angle, format, offer" };
+  }
+  return { ...parsed, groupBy };
+}
+
+function parseDaysLimit(
+  searchParams: URLSearchParams,
+  options: { defaultDays: number; maxDays: number }
+): { days: number; limit: number } | { error: string } {
+  const days = Number(searchParams.get("days") ?? options.defaultDays);
+  if (!Number.isInteger(days) || days < 1 || days > options.maxDays) {
+    return { error: `days must be an integer between 1 and ${options.maxDays}` };
+  }
+  const limit = Number(searchParams.get("limit") ?? 20);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return { error: "limit must be an integer between 1 and 100" };
+  }
+  return { days, limit };
+}
+
+function readOptionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function isCreativeLaunchStatus(value: unknown): value is CreativeLaunchStatus {
@@ -332,7 +569,7 @@ function renderMetaTopText(report: MetaTopReport): string {
     `Sort: ${report.sort}`,
     report.note,
     "",
-    "Rank | Name | ID | Spend | Impressions | Clicks | CTR | CPM | CPC | Active days"
+    "Rank | Name | ID | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days"
   ];
 
   report.rows.forEach((row, index) => {
@@ -347,6 +584,46 @@ function renderMetaTopText(report: MetaTopReport): string {
         `${formatNumber(row.ctr)}%`,
         formatNumber(row.cpm),
         row.cpc === null ? "n/a" : formatNumber(row.cpc),
+        row.metaPurchases === null ? "insufficient data" : formatNumber(row.metaPurchases),
+        row.metaCpa === null ? "insufficient data" : formatNumber(row.metaCpa),
+        row.metaPurchaseValue === null ? "insufficient data" : formatNumber(row.metaPurchaseValue),
+        row.metaRoas === null ? "insufficient data" : formatNumber(row.metaRoas),
+        String(row.activeDays)
+      ].join(" | ")
+    );
+  });
+
+  return `${lines.join("\n")}\n`;
+}
+
+function renderCreativeTopText(report: CreativeTopReport): string {
+  const lines = [
+    "Creative Performance Report",
+    `Days: ${report.days}`,
+    `Sort: ${report.sort}`,
+    report.note,
+    "",
+    "Rank | Creative | Hook | Pain | Format | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days"
+  ];
+
+  report.rows.forEach((row, index) => {
+    lines.push(
+      [
+        String(index + 1),
+        row.creativeId,
+        row.hook ?? "",
+        row.pain ?? "",
+        row.format ?? "",
+        formatNumber(row.spend),
+        String(row.impressions),
+        String(row.clicks),
+        `${formatNumber(row.ctr)}%`,
+        formatNumber(row.cpm),
+        row.cpc === null ? "n/a" : formatNumber(row.cpc),
+        row.metaPurchases === null ? "insufficient data" : formatNumber(row.metaPurchases),
+        row.metaCpa === null ? "insufficient data" : formatNumber(row.metaCpa),
+        row.metaPurchaseValue === null ? "insufficient data" : formatNumber(row.metaPurchaseValue),
+        row.metaRoas === null ? "insufficient data" : formatNumber(row.metaRoas),
         String(row.activeDays)
       ].join(" | ")
     );

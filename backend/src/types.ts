@@ -43,11 +43,41 @@ export interface MetaInsight {
   ctr: number;
   cpm: number;
   cpc: number;
+  actions?: MetaActionMetric[];
+  cost_per_action_type?: MetaActionMetric[];
+  action_values?: MetaActionMetric[];
+  purchase_roas?: MetaActionMetric[];
+  meta_purchases: number | null;
+  meta_purchase_value: number | null;
+  meta_cpa: number | null;
+  meta_roas: number | null;
   date_start: string;
   date_stop: string;
 }
 
-export type MetaTopSort = "top_spend" | "top_ctr" | "lowest_cpc" | "highest_clicks";
+export interface MetaActionMetric {
+  action_type: string;
+  value: string | number;
+}
+
+export type MetaTopSort =
+  | "top_spend"
+  | "top_ctr"
+  | "lowest_cpc"
+  | "highest_clicks"
+  | "lowest_meta_cpa"
+  | "highest_meta_purchases"
+  | "highest_meta_roas";
+export type CreativeStatus = "IDEA" | "READY" | "TESTING" | "WINNER" | "LOSER" | "ARCHIVED";
+export type CreativeTopSort =
+  | "ctr"
+  | "lowest_cpc"
+  | "spend"
+  | "clicks"
+  | "lowest_meta_cpa"
+  | "highest_meta_purchases"
+  | "highest_meta_roas";
+export type CreativeIdeaGroupBy = "hook" | "pain" | "angle" | "format" | "offer";
 
 export interface MetaTopEntity {
   level: EntityLevel;
@@ -65,6 +95,10 @@ export interface MetaTopEntity {
   ctr: number;
   cpm: number;
   cpc: number | null;
+  metaPurchases: number | null;
+  metaCpa: number | null;
+  metaPurchaseValue: number | null;
+  metaRoas: number | null;
   activeDays: number;
 }
 
@@ -77,8 +111,137 @@ export interface MetaTopReport {
   sort: MetaTopSort;
   limit: number;
   generatedAt: string;
-  note: "Meta-side performance only. No purchase attribution.";
+  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
   rows: MetaTopEntity[];
+}
+
+export interface CreativeRegistryInput {
+  creativeId: string;
+  title?: string;
+  hook?: string;
+  pain?: string;
+  angle?: string;
+  format?: string;
+  offer?: string;
+  cta?: string;
+  language?: string;
+  notes?: string;
+  status?: CreativeStatus;
+  sourceFile?: string;
+  metaVideoId?: string;
+}
+
+export interface CreativeRegistryRecord {
+  creativeId: string;
+  createdAt: string;
+  updatedAt: string;
+  title: string | null;
+  hook: string | null;
+  pain: string | null;
+  angle: string | null;
+  format: string | null;
+  offer: string | null;
+  cta: string | null;
+  language: string | null;
+  notes: string | null;
+  status: CreativeStatus;
+  sourceFile: string | null;
+  metaVideoId: string | null;
+}
+
+export interface CreativeMetaMappingInput {
+  creativeId: string;
+  campaignId?: string;
+  adsetId?: string;
+  adId?: string;
+  metaVideoId?: string;
+}
+
+export interface CreativeMetaMappingRecord {
+  id: string;
+  creativeId: string;
+  campaignId: string | null;
+  adsetId: string | null;
+  adId: string | null;
+  metaVideoId: string | null;
+  createdAt: string;
+}
+
+export interface CreativePerformanceRow {
+  creativeId: string;
+  title: string | null;
+  hook: string | null;
+  pain: string | null;
+  angle: string | null;
+  format: string | null;
+  offer: string | null;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  cpc: number | null;
+  cpm: number;
+  metaPurchases: number | null;
+  metaCpa: number | null;
+  metaPurchaseValue: number | null;
+  metaRoas: number | null;
+  activeDays: number;
+}
+
+export interface CreativeTopReport {
+  ok: true;
+  days: number;
+  sort: CreativeTopSort;
+  limit: number;
+  generatedAt: string;
+  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
+  rows: CreativePerformanceRow[];
+}
+
+export interface CreativeIdeaRow {
+  groupBy: CreativeIdeaGroupBy;
+  value: string;
+  creatives: number;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  averageCtr: number;
+  averageCpc: number | null;
+  averageCpm: number;
+  metaPurchases: number | null;
+  metaCpa: number | null;
+  metaPurchaseValue: number | null;
+  metaRoas: number | null;
+}
+
+export interface CreativeIdeaReport {
+  ok: true;
+  days: number;
+  groupBy: CreativeIdeaGroupBy;
+  limit: number;
+  generatedAt: string;
+  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
+  rows: CreativeIdeaRow[];
+}
+
+export interface BrainInsightsReport {
+  ok: true;
+  days: number;
+  generatedAt: string;
+  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
+  topHooks: CreativeIdeaRow[];
+  topPains: CreativeIdeaRow[];
+  topAngles: CreativeIdeaRow[];
+  topFormats: CreativeIdeaRow[];
+  topOffers: CreativeIdeaRow[];
+  weakThemes: CreativeIdeaRow[];
+  recommendations: Array<{
+    type: "creative_brief";
+    pain: string | null;
+    hook: string | null;
+    format: string | null;
+    reason: string;
+  }>;
 }
 
 export type CreativeLaunchStatus =
@@ -92,6 +255,15 @@ export interface CreativeLaunchCreative {
   filename: string;
 }
 
+export interface CreativeLaunchVariant {
+  key: string;
+  angle: string;
+  headline: string;
+  description: string;
+  primaryText: string;
+  priority: number;
+}
+
 export interface CreativeLaunchRequest {
   account?: string;
   campaignName: string;
@@ -99,6 +271,7 @@ export interface CreativeLaunchRequest {
   dailyBudgetUsd: number;
   bidCapsUsd: number[];
   creatives: CreativeLaunchCreative[];
+  variants?: CreativeLaunchVariant[];
   primaryText: string;
   headline: string;
   cta: string;
@@ -115,6 +288,11 @@ export interface CreativeLaunchPreviewAd {
   name: string;
   creativeName: string;
   filename: string;
+  variantKey: string;
+  angle: string;
+  headline: string;
+  description: string;
+  primaryText: string;
   bidCapUsd: number;
   url: string;
 }

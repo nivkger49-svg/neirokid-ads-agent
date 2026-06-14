@@ -3,6 +3,87 @@ import type { CreativeLaunchPreview, CreativeLaunchRequest } from "../types";
 const maxCreatives = 10;
 const maxBidCaps = 10;
 const maxAds = 100;
+const canonicalDestinationUrl = "https://mamabezkriku.com/public/vash-profil/";
+const defaultVariants = [
+  {
+    key: "behavior",
+    angle: "Поведінка / істерики",
+    headline: "Менше істерик. Більше спокою.",
+    description: "Вправи для нервової системи дитини",
+    primaryText: [
+      "Ваша дитина часто зривується, плаче або не слухається?",
+      "",
+      "Багато батьків думають, що проблема в поведінці.",
+      "",
+      "Але часто причина — перевантаження нервової системи.",
+      "",
+      "NeiroKid допомагає дитині через гру:",
+      "",
+      "🧠 заспокоїти мозок",
+      "🧘 знизити напругу",
+      "🎯 навчитися краще концентруватися",
+      "",
+      "Без криків.",
+      "Без покарань.",
+      "Без нудних занять.",
+      "",
+      "👇 Пройдіть коротке опитування та отримайте персональні вправи для своєї дитини."
+    ].join("\n"),
+    priority: 1
+  },
+  {
+    key: "mom_result",
+    angle: "Результат для мами",
+    headline: "10 хвилин на день, які змінюють поведінку",
+    description: "Персональні нейровправи для дітей 3–12 років",
+    primaryText: [
+      "Я думала, що моя дитина просто неслухняна.",
+      "",
+      "Поки не зрозуміла, що їй потрібні не зауваження, а правильні вправи для мозку.",
+      "",
+      "Ми почали займатися по 10 хвилин на день.",
+      "",
+      "І поступово стало менше істерик, більше концентрації та спокою.",
+      "",
+      "NeiroKid — це прості нейроігри для дітей 3–12 років.",
+      "",
+      "✔ вправи під стан дитини",
+      "✔ нові заняття щотижня",
+      "✔ усе у форматі гри",
+      "",
+      "👇 Пройдіть опитування та отримайте персональний план занять."
+    ].join("\n"),
+    priority: 2
+  },
+  {
+    key: "concentration",
+    angle: "Концентрація",
+    headline: "Ваша дитина швидко відволікається?",
+    description: "Нейроігри для концентрації та уваги",
+    primaryText: [
+      "Ваша дитина швидко відволікається?",
+      "",
+      "Не може досидіти до кінця завдання?",
+      "Постійно перемикається з одного на інше?",
+      "",
+      "Це не завжди про характер.",
+      "",
+      "Часто мозку просто не вистачає правильної стимуляції.",
+      "",
+      "NeiroKid — це короткі нейровправи у форматі гри, які допомагають розвивати:",
+      "",
+      "✔ концентрацію",
+      "✔ увагу",
+      "✔ пам’ять",
+      "✔ самоконтроль",
+      "",
+      "Лише 10 хвилин на день.",
+      "",
+      "👇 Пройдіть коротке опитування та отримайте вправи саме для вашої дитини."
+    ].join("\n"),
+    priority: 3
+  }
+] as const;
 
 export function parseLaunchRequest(input: unknown): CreativeLaunchRequest {
   if (!input || typeof input !== "object") {
@@ -20,6 +101,7 @@ export function parseLaunchRequest(input: unknown): CreativeLaunchRequest {
   const cta = readString(value.cta ?? "LEARN_MORE", "cta");
   const status = readString(value.status, "status");
   const account = readOptionalAccount(value.account);
+  const variants = readVariants(value.variants);
 
   if (status !== "PAUSED") {
     throw new ValidationError("status must be PAUSED. ACTIVE launches are forbidden.");
@@ -27,6 +109,10 @@ export function parseLaunchRequest(input: unknown): CreativeLaunchRequest {
 
   if (!destinationUrl.startsWith("https://")) {
     throw new ValidationError("destinationUrl must start with https://.");
+  }
+
+  if (!isAllowedDestinationUrl(destinationUrl)) {
+    throw new ValidationError(`destinationUrl must be ${canonicalDestinationUrl}.`);
   }
 
   if (bidCapsUsd.length > maxBidCaps) {
@@ -47,6 +133,7 @@ export function parseLaunchRequest(input: unknown): CreativeLaunchRequest {
     dailyBudgetUsd,
     bidCapsUsd,
     creatives,
+    variants,
     primaryText,
     headline,
     cta,
@@ -60,6 +147,7 @@ export function buildLaunchPreview(
   account: { key: string; accountId: string }
 ): CreativeLaunchPreview {
   const campaignSlug = slugify(plan.campaignName);
+  const variants = plan.variants && plan.variants.length > 0 ? plan.variants : [...defaultVariants];
   const adsets = plan.bidCapsUsd.map((bidCap) => ({
     name: `${plan.campaignName} | bidcap ${formatBidCap(bidCap)}`,
     bidCapUsd: bidCap,
@@ -67,20 +155,27 @@ export function buildLaunchPreview(
   }));
 
   const ads = plan.bidCapsUsd.flatMap((bidCap) =>
-    plan.creatives.map((creative) => {
+    plan.creatives.flatMap((creative) =>
+      variants.map((variant) => {
       const creativeSlug = slugify(creative.name);
       return {
-        name: `${creative.name} | bidcap ${formatBidCap(bidCap)}`,
+        name: `${creative.name} | ${variant.key} | bidcap ${formatBidCap(bidCap)}`,
         creativeName: creative.name,
         filename: creative.filename,
+        variantKey: variant.key,
+        angle: variant.angle,
+        headline: variant.headline,
+        description: variant.description,
+        primaryText: variant.primaryText,
         bidCapUsd: bidCap,
         url: buildUtmUrl(plan.destinationUrl, {
           utm_campaign: campaignSlug,
-          utm_content: creativeSlug,
+          utm_content: `${creativeSlug}_${variant.key}`,
           utm_term: `bidcap_${formatBidCap(bidCap)}`
         })
       };
-    })
+      })
+    )
   );
 
   return {
@@ -162,6 +257,29 @@ function readCreatives(value: unknown): CreativeLaunchRequest["creatives"] {
   });
 }
 
+function readVariants(value: unknown): CreativeLaunchRequest["variants"] {
+  if (value === undefined || value === null) {
+    return [...defaultVariants];
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ValidationError("variants must be a non-empty array.");
+  }
+  return value.map((item, index) => {
+    if (!item || typeof item !== "object") {
+      throw new ValidationError(`variants[${index}] must be an object.`);
+    }
+    const variant = item as Record<string, unknown>;
+    return {
+      key: readString(variant.key, `variants[${index}].key`),
+      angle: readString(variant.angle, `variants[${index}].angle`),
+      headline: readString(variant.headline, `variants[${index}].headline`),
+      description: readString(variant.description, `variants[${index}].description`),
+      primaryText: readString(variant.primaryText, `variants[${index}].primaryText`),
+      priority: readPositiveNumber(variant.priority, `variants[${index}].priority`)
+    };
+  });
+}
+
 function readOptionalAccount(value: unknown): CreativeLaunchRequest["account"] | undefined {
   if (value === undefined || value === null || value === "") {
     return undefined;
@@ -187,6 +305,12 @@ function buildUtmUrl(destinationUrl: string, values: Record<string, string>): st
     url.searchParams.set(key, value);
   }
   return url.toString();
+}
+
+function isAllowedDestinationUrl(destinationUrl: string): boolean {
+  const url = new URL(destinationUrl);
+  const canonical = new URL(canonicalDestinationUrl);
+  return url.origin === canonical.origin && url.pathname === canonical.pathname;
 }
 
 function slugify(value: string): string {

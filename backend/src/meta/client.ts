@@ -6,13 +6,20 @@ interface MetaPaging {
 }
 
 interface MetaInsightsResponse {
-  data?: Array<Record<string, string>>;
+  data?: MetaInsightsRow[];
   paging?: MetaPaging;
   error?: {
     message: string;
     type?: string;
     code?: number;
   };
+}
+
+type MetaInsightsRow = Record<string, string | MetaActionRow[] | undefined>;
+
+interface MetaActionRow {
+  action_type: string;
+  value: string;
 }
 
 const fields = [
@@ -29,6 +36,10 @@ const fields = [
   "ctr",
   "cpm",
   "cpc",
+  "actions",
+  "cost_per_action_type",
+  "action_values",
+  "purchase_roas",
   "date_start",
   "date_stop"
 ];
@@ -78,24 +89,39 @@ function buildInsightsUrl(config: AppConfig, level: EntityLevel, date: string): 
   return url.toString();
 }
 
-function normalizeInsight(config: AppConfig, level: EntityLevel, row: Record<string, string>): MetaInsight {
+function normalizeInsight(config: AppConfig, level: EntityLevel, row: MetaInsightsRow): MetaInsight {
+  const spend = toNumber(row.spend);
+  const actions = readActions(row.actions);
+  const actionValues = readActions(row.action_values);
+  const purchaseRoas = readActions(row.purchase_roas);
+  const metaPurchases = sumPurchaseMetrics(actions);
+  const metaPurchaseValue = sumPurchaseMetrics(actionValues);
+  const metaRoas = firstPurchaseMetric(purchaseRoas) ?? (spend > 0 && metaPurchaseValue > 0 ? metaPurchaseValue / spend : null);
   return {
-    account_id: normalizeAccountId(row.account_id ?? config.metaAdAccountId),
+    account_id: normalizeAccountId(readString(row.account_id) ?? config.metaAdAccountId),
     level,
-    campaign_id: row.campaign_id,
-    campaign_name: row.campaign_name,
-    adset_id: row.adset_id,
-    adset_name: row.adset_name,
-    ad_id: row.ad_id,
-    ad_name: row.ad_name,
-    spend: toNumber(row.spend),
+    campaign_id: readString(row.campaign_id),
+    campaign_name: readString(row.campaign_name),
+    adset_id: readString(row.adset_id),
+    adset_name: readString(row.adset_name),
+    ad_id: readString(row.ad_id),
+    ad_name: readString(row.ad_name),
+    spend,
     impressions: toInteger(row.impressions),
     clicks: toInteger(row.clicks),
     ctr: toNumber(row.ctr),
     cpm: toNumber(row.cpm),
     cpc: toNumber(row.cpc),
-    date_start: row.date_start,
-    date_stop: row.date_stop
+    actions,
+    cost_per_action_type: readActions(row.cost_per_action_type),
+    action_values: actionValues,
+    purchase_roas: purchaseRoas,
+    meta_purchases: metaPurchases > 0 ? metaPurchases : null,
+    meta_purchase_value: metaPurchaseValue > 0 ? metaPurchaseValue : null,
+    meta_cpa: metaPurchases > 0 ? spend / metaPurchases : null,
+    meta_roas: metaRoas,
+    date_start: readString(row.date_start) ?? "",
+    date_stop: readString(row.date_stop) ?? ""
   };
 }
 
@@ -103,11 +129,44 @@ function normalizeAccountId(value: string): string {
   return value.startsWith("act_") ? value : `act_${value}`;
 }
 
-function toNumber(value: string | undefined): number {
+function readString(value: string | MetaActionRow[] | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function readActions(value: string | MetaActionRow[] | undefined): MetaActionRow[] | undefined {
+  return Array.isArray(value) ? value : undefined;
+}
+
+function toNumber(value: string | MetaActionRow[] | undefined): number {
+  if (typeof value !== "string") {
+    return 0;
+  }
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function toInteger(value: string | undefined): number {
+function toInteger(value: string | MetaActionRow[] | undefined): number {
   return Math.trunc(toNumber(value));
+}
+
+function sumPurchaseMetrics(rows: MetaActionRow[] | undefined): number {
+  return (rows ?? [])
+    .filter((row) => isPurchaseAction(row.action_type))
+    .reduce((sum, row) => sum + toNumber(row.value), 0);
+}
+
+function firstPurchaseMetric(rows: MetaActionRow[] | undefined): number | null {
+  const row = (rows ?? []).find((candidate) => isPurchaseAction(candidate.action_type));
+  if (!row) {
+    return null;
+  }
+  const value = toNumber(row.value);
+  return value > 0 ? value : null;
+}
+
+function isPurchaseAction(actionType: string): boolean {
+  const normalized = actionType.toLowerCase();
+  return normalized === "purchase" ||
+    normalized.includes("purchase") ||
+    normalized.includes("fb_pixel_purchase");
 }
