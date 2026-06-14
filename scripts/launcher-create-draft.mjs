@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { basename, extname, join, parse, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import { buildPlanFromYaml, validateLaunchAccount, workerPost } from "./launch-preview.mjs";
 
 const rootDir = resolve(new URL("..", import.meta.url).pathname);
 const creativesDir = join(rootDir, "creatives");
+const tempLaunchDir = join(rootDir, ".tmp", "creative-launch");
 const devVarsPath = join(rootDir, ".dev.vars");
 const wranglerPath = join(rootDir, "wrangler.toml");
 const opsPath = join(rootDir, "ops.json");
@@ -106,6 +108,7 @@ async function main() {
   const createdAdsets = new Map(resumeState.adsets);
   const createdAdCreatives = new Map(resumeState.adCreatives);
   const createdAds = new Map(resumeState.ads);
+  const createdMappings = new Set(resumeState.mappings);
   let campaignId = resumeState.campaignId;
 
   try {
@@ -170,14 +173,26 @@ async function main() {
     }
 
     for (const ad of launch.preview.ads) {
-      if (createdAds.has(ad.name)) {
-        continue;
-      }
       const videoId = uploadedVideos.get(ad.creativeName);
       const adsetName = adsetNameForBidCap(launch, ad.bidCapUsd);
       const adsetId = createdAdsets.get(adsetName);
       if (!videoId || !adsetId) {
         throw new Error(`Missing video or adset state for ad: ${ad.name}`);
+      }
+
+      if (createdAds.has(ad.name)) {
+        await ensureCreativeMapping({
+          workerUrl,
+          apiKey,
+          launchId,
+          ad,
+          adId: createdAds.get(ad.name),
+          adsetId,
+          campaignId,
+          videoId,
+          createdMappings
+        });
+        continue;
       }
 
       const adCreativeName = `${ad.name} | creative`;
@@ -219,6 +234,17 @@ async function main() {
         request: { name: ad.name, adsetId, creativeId, status: "PAUSED" },
         response: createdAd
       });
+      await ensureCreativeMapping({
+        workerUrl,
+        apiKey,
+        launchId,
+        ad,
+        adId: createdAd.id,
+        adsetId,
+        campaignId,
+        videoId,
+        createdMappings
+      });
     }
 
     await workerPatch(workerUrl, apiKey, `/launches/${launchId}`, {
@@ -253,22 +279,30 @@ function createMetaClient(env, launchAccountId) {
 
   return {
     async uploadVideo(videoPath, name) {
-      const fileSize = statSync(videoPath).size;
-      if (fileSize > 50 * 1024 * 1024) {
+      const uploadPath = prepareVideoForUpload(videoPath);
+      const fileSize = statSync(uploadPath).size;
+      if (metaConfig.META_VIDEO_UPLOAD_MODE === "resumable") {
         return uploadVideoResumable({
           graphBase,
           adAccountId,
           token,
-          videoPath,
+          videoPath: uploadPath,
           name,
           fileSize
         });
       }
-      const bytes = readFileSync(videoPath);
+      logSafeMetaRequest(`${graphBase}/${adAccountId}/advideos`, {
+        source: basename(uploadPath),
+        title: name,
+        file_size: String(fileSize)
+      }, "upload_video");
+      const bytes = readFileSync(uploadPath);
       const form = new FormData();
-      form.set("source", new Blob([bytes], { type: mimeTypeForVideo(videoPath) }), basename(videoPath));
+      form.set("source", new Blob([bytes], { type: mimeTypeForVideo(uploadPath) }), basename(uploadPath));
       form.set("title", name);
-      return metaFetch(`${graphBase}/${adAccountId}/advideos`, token, form);
+      return metaFetch(`${graphBase}/${adAccountId}/advideos`, token, form, {
+        stepName: "upload_video"
+      });
     },
 
     createCampaign(name) {
@@ -322,15 +356,20 @@ function createMetaClient(env, launchAccountId) {
     },
 
     async getVideoThumbnailUrl(videoId) {
-      const payload = await metaGet(`${graphBase}/${videoId}/thumbnails?fields=uri,is_preferred&limit=25`, token, {
-        stepName: "get_video_thumbnail"
-      });
-      const thumbnails = Array.isArray(payload.data) ? payload.data : [];
-      const preferred = thumbnails.find((thumbnail) => thumbnail.is_preferred && thumbnail.uri) ?? thumbnails.find((thumbnail) => thumbnail.uri);
-      if (!preferred?.uri) {
-        throw new Error(`Missing thumbnail URL for video: ${videoId}`);
+      for (let attempt = 1; attempt <= 8; attempt += 1) {
+        const payload = await metaGet(`${graphBase}/${videoId}/thumbnails?fields=uri,is_preferred&limit=25`, token, {
+          stepName: "get_video_thumbnail"
+        });
+        const thumbnails = Array.isArray(payload.data) ? payload.data : [];
+        const preferred = thumbnails.find((thumbnail) => thumbnail.is_preferred && thumbnail.uri) ?? thumbnails.find((thumbnail) => thumbnail.uri);
+        if (preferred?.uri) {
+          return preferred.uri;
+        }
+        if (attempt < 8) {
+          await sleep(5000);
+        }
       }
-      return preferred.uri;
+      throw new Error(`Missing thumbnail URL for video after retries: ${videoId}`);
     },
 
     createAd(input) {
@@ -344,6 +383,44 @@ function createMetaClient(env, launchAccountId) {
       });
     }
   };
+}
+
+function prepareVideoForUpload(videoPath) {
+  const fileSize = statSync(videoPath).size;
+  const directLimit = 95 * 1024 * 1024;
+  if (fileSize <= directLimit) {
+    return videoPath;
+  }
+
+  const ffmpeg = which("ffmpeg");
+  if (!ffmpeg) {
+    throw new Error(`Video is too large for direct upload and ffmpeg was not found: ${basename(videoPath)}`);
+  }
+
+  mkdirSync(tempLaunchDir, { recursive: true });
+  const outputPath = join(tempLaunchDir, `${parse(videoPath).name}.upload.mp4`);
+  const result = spawnSync(ffmpeg, [
+    "-y",
+    "-i", videoPath,
+    "-vf", "scale='min(1080,iw)':-2",
+    "-c:v", "libx264",
+    "-preset", "veryfast",
+    "-crf", "26",
+    "-c:a", "aac",
+    "-b:a", "128k",
+    "-movflags", "+faststart",
+    outputPath
+  ], { encoding: "utf8" });
+
+  if (result.status !== 0) {
+    throw new Error(`Video compression failed for ${basename(videoPath)}: ${compactError(result.stderr || result.stdout)}`);
+  }
+
+  const outputSize = statSync(outputPath).size;
+  if (outputSize > directLimit) {
+    throw new Error(`Compressed video is still too large for direct upload: ${basename(outputPath)} (${outputSize} bytes)`);
+  }
+  return outputPath;
 }
 
 function buildCampaignPayload(name, metaConfig) {
@@ -422,6 +499,7 @@ function buildResumeState(launch) {
     adsets: new Map(),
     adCreatives: new Map(),
     ads: new Map(),
+    mappings: new Set(),
     failedActions: []
   };
 
@@ -448,6 +526,9 @@ function buildResumeState(launch) {
     if (action.actionType === "create_ad" && action.entityType === "ad") {
       state.ads.set(action.entityName, action.metaEntityId);
     }
+    if (action.actionType === "map_creative_meta" && action.entityType === "creative_mapping") {
+      state.mappings.add(action.entityName);
+    }
   }
 
   return state;
@@ -466,6 +547,7 @@ function buildResumePlan(launch, state) {
     existingCampaignId: state.campaignId,
     adsetsToCreate: adsetNames.filter((name) => !state.adsets.has(name)),
     adsToCreate: adNames.filter((name) => !state.ads.has(name)),
+    mappingsToCreate: adNames.filter((name) => state.ads.has(name) && !state.mappings.has(name)),
     failedActions: state.failedActions.map((action) => ({
       actionType: action.actionType,
       entityType: action.entityType,
@@ -484,12 +566,37 @@ function printResumePlan(plan) {
   console.log(`- campaign to create: ${plan.campaignToCreate}`);
   console.log(`- adsets to create: ${plan.adsetsToCreate.length}`);
   console.log(`- ads to create: ${plan.adsToCreate.length}`);
+  console.log(`- creative mappings to create: ${plan.mappingsToCreate.length}`);
   if (plan.failedActions.length > 0) {
     console.log("- failed actions:");
     for (const action of plan.failedActions) {
       console.log(`  - ${action.actionType} ${action.entityType} ${action.entityName}: ${action.errorMessage}`);
     }
   }
+}
+
+async function ensureCreativeMapping(input) {
+  if (input.createdMappings.has(input.ad.name)) {
+    return;
+  }
+  const request = {
+    creativeId: input.ad.creativeName,
+    campaignId: input.campaignId,
+    adsetId: input.adsetId,
+    adId: input.adId,
+    metaVideoId: input.videoId
+  };
+  const response = await workerPost(input.workerUrl, input.apiKey, "/creative/map-meta", request);
+  input.createdMappings.add(input.ad.name);
+  await logAction(input.workerUrl, input.apiKey, input.launchId, {
+    actionType: "map_creative_meta",
+    entityType: "creative_mapping",
+    entityName: input.ad.name,
+    metaEntityId: input.adId,
+    status: "SUCCEEDED",
+    request,
+    response
+  });
 }
 
 function adsetNameForBidCap(launch, bidCapUsd) {
@@ -510,12 +617,15 @@ async function metaPostForm(url, token, values, context = {}) {
 }
 
 async function metaFetch(url, token, body, context = {}) {
+  const headers = {
+    authorization: `Bearer ${token}`
+  };
+  if (!(body instanceof FormData)) {
+    headers["content-type"] = "application/x-www-form-urlencoded";
+  }
   const response = await fetch(url, {
     method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      authorization: `Bearer ${token}`
-    },
+    headers,
     body
   });
   const payload = await readJsonResponse(response, "Meta API");
@@ -623,6 +733,15 @@ function validateCreativeFiles(creatives) {
       throw new Error(`Creative file not found before Meta calls: ${creative.filename}`);
     }
   }
+}
+
+function which(command) {
+  const result = spawnSync("sh", ["-lc", `command -v ${command}`], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function workerGet(workerUrl, apiKey, path) {
@@ -753,4 +872,8 @@ function requireValue(value, name) {
 function safeErrorMessage(error) {
   const message = error instanceof Error ? error.message : String(error);
   return message.replace(/EA[A-Za-z0-9_-]+/g, "[redacted]");
+}
+
+function compactError(value) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, 220) || "unknown error";
 }

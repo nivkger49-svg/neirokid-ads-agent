@@ -56,7 +56,7 @@ async function main() {
   }, null, 2));
 }
 
-async function buildDrafts(options, env) {
+export async function buildDrafts(options, env) {
   if (!existsSync(creativesDir)) {
     throw new Error(`Missing creatives directory: ${creativesDir}`);
   }
@@ -398,7 +398,7 @@ async function isAlreadyRegistered(env, creativeId) {
   }
 }
 
-function toRegistryPayload(draft) {
+export function toRegistryPayload(draft) {
   return {
     creativeId: draft.creativeId,
     title: draft.title,
@@ -442,7 +442,7 @@ function parseArgs(args) {
   return parsed;
 }
 
-function loadEnv() {
+export function loadEnv() {
   const env = {};
   if (existsSync(wranglerPath)) {
     const lines = readFileSync(wranglerPath, "utf8").split(/\r?\n/);
@@ -481,7 +481,7 @@ function loadEnv() {
   return { ...env, ...process.env };
 }
 
-function loadWorkerUrl(env) {
+export function loadWorkerUrl(env) {
   if (env.WORKER_URL) {
     return env.WORKER_URL.replace(/\/+$/, "");
   }
@@ -492,7 +492,7 @@ function loadWorkerUrl(env) {
   return readString(parsed.workerUrl, "ops.json workerUrl").replace(/\/+$/, "");
 }
 
-async function workerPost(workerUrl, apiKey, path, body) {
+export async function workerPost(workerUrl, apiKey, path, body) {
   const response = await fetch(`${workerUrl}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": apiKey },
@@ -539,7 +539,7 @@ function compactError(value) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, 220) || "unknown error";
 }
 
-function safeErrorMessage(error) {
+export function safeErrorMessage(error) {
   const message = error instanceof Error ? error.message : String(error);
   return message.replace(/EA[A-Za-z0-9_-]+/g, "[redacted]");
 }

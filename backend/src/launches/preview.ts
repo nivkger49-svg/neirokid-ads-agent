@@ -148,6 +148,8 @@ export function buildLaunchPreview(
 ): CreativeLaunchPreview {
   const campaignSlug = slugify(plan.campaignName);
   const variants = plan.variants && plan.variants.length > 0 ? plan.variants : [...defaultVariants];
+  const sortedVariants = [...variants].sort((a, b) => a.priority - b.priority);
+  const primaryVariant = sortedVariants[0];
   const adsets = plan.bidCapsUsd.map((bidCap) => ({
     name: `${plan.campaignName} | bidcap ${formatBidCap(bidCap)}`,
     bidCapUsd: bidCap,
@@ -155,27 +157,27 @@ export function buildLaunchPreview(
   }));
 
   const ads = plan.bidCapsUsd.flatMap((bidCap) =>
-    plan.creatives.flatMap((creative) =>
-      variants.map((variant) => {
+    plan.creatives.map((creative) => {
       const creativeSlug = slugify(creative.name);
       return {
-        name: `${creative.name} | ${variant.key} | bidcap ${formatBidCap(bidCap)}`,
+        name: `${creative.name} | bidcap ${formatBidCap(bidCap)}`,
         creativeName: creative.name,
         filename: creative.filename,
-        variantKey: variant.key,
-        angle: variant.angle,
-        headline: variant.headline,
-        description: variant.description,
-        primaryText: variant.primaryText,
+        variantKey: primaryVariant.key,
+        angle: primaryVariant.angle,
+        headline: primaryVariant.headline,
+        description: primaryVariant.description,
+        primaryText: primaryVariant.primaryText,
+        copyVariantMode: "single_best" as const,
+        copyVariants: sortedVariants,
         bidCapUsd: bidCap,
         url: buildUtmUrl(plan.destinationUrl, {
           utm_campaign: campaignSlug,
-          utm_content: `${creativeSlug}_${variant.key}`,
+          utm_content: creativeSlug,
           utm_term: `bidcap_${formatBidCap(bidCap)}`
         })
       };
-      })
-    )
+    })
   );
 
   return {
@@ -194,7 +196,8 @@ export function buildLaunchPreview(
     ads,
     warnings: [
       "Meta-side draft creation only. All entities must stay PAUSED.",
-      "No existing campaigns, adsets, ads, budgets, pixels, events, or billing settings may be changed."
+      "No existing campaigns, adsets, ads, budgets, pixels, events, or billing settings may be changed.",
+      "Copy variants do not multiply ads in v1. The first-priority copy variant is used for the ad creative; other variants remain stored for future copy testing."
     ],
     safety: {
       status: "SAFE_PAUSED_DRAFT",

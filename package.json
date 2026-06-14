@@ -15,6 +15,7 @@
     "launch:resume": "node scripts/launcher-create-draft.mjs --resume true",
     "launch:test-campaign-create": "node scripts/test-campaign-create.mjs",
     "launcher:create-draft": "node scripts/launcher-create-draft.mjs",
+    "flow:new-test": "node scripts/flow-new-test.mjs",
     "creative:intake:preview": "node scripts/creative-intake.mjs preview",
     "creative:intake:approve": "node scripts/creative-intake.mjs approve"
   },
