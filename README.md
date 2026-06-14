@@ -284,6 +284,25 @@ All labels are recommendations only. They do not create, pause, scale, reduce, u
 
 Cron behavior is unchanged.
 
+## Reusable prompt rules v1
+
+Из внешнего `ai-ads-agent` импортированы только идеи prompts/rules, без копирования runtime-кода и без автоматических действий.
+
+Brain Layer теперь отдает read-only блоки:
+
+- `copywriterPrompts`: reusable prompts для storytelling, expert video, direct offer и reference adaptation;
+- `audienceHypotheses`: гипотезы direct interest, adjacent interest, broad Advantage+ и retargeting;
+- `nextCreativeIdeas`: следующие creative briefs на основе лучших pain/hook/format сигналов;
+- `preflightChecklist`: campaign-manager checklist в `/launches/preview`.
+
+Эти правила используются только как подсказки для отчетов, Brain insights и launch preview. Они не создают, не паузят, не масштабируют, не меняют бюджеты и не выполняют Meta mutations.
+
+Рекомендуемый порядок внедрения:
+
+1. `creative-copywriter`: генерировать новые сценарии из лучших pain/hook/format.
+2. `ads-reporter`: показывать понятные русские секции scale/watch/cut/risk/ideas.
+3. `targeting-expert`: предлагать аудитории как гипотезы, но не применять их автоматически.
+
 ## Creative Intake v2
 
 Creative Intake turns local video files into draft `creative_registry` records.

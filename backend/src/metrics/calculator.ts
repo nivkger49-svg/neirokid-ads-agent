@@ -33,12 +33,12 @@ export function summarizeBlendedMetrics(
     blendedCpaUah:
       analytics.purchases > 0 && spendUah !== null ? spendUah / analytics.purchases : null,
     blendedRoas: spend > 0 && spendUah !== null ? analytics.netRevenue / spendUah : null,
-    cpaMessage: analytics.purchases > 0 ? undefined : "CPA unavailable: no purchases.",
+    cpaMessage: analytics.purchases > 0 ? undefined : "CPA недоступен: нет покупок.",
     roasMessage:
       spend <= 0
-        ? "ROAS unavailable: no spend."
+        ? "ROAS недоступен: нет spend."
         : spendUah === null
-          ? "ROAS unavailable: USD_UAH_RATE is not configured."
+          ? "ROAS недоступен: USD_UAH_RATE не настроен."
           : undefined
   };
 }

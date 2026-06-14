@@ -28,6 +28,11 @@ import type {
   RuleEvaluation
 } from "../types";
 import { calculateDecisionScore } from "../brain/decisionScore";
+import {
+  buildAudienceHypotheses,
+  buildCreativePromptRules,
+  buildNextCreativeIdeas
+} from "../brain/promptRules";
 import { nowIso } from "../utils/date";
 
 export async function createReportRun(
@@ -595,6 +600,7 @@ export async function getCreativeIdeaReport(
   const rows = aggregateIdeaRows(await getCreativePerformanceRows(env, options.days), options.groupBy)
     .sort(compareIdeaRows)
     .slice(0, options.limit);
+  const seed = rows[0];
   return {
     ok: true,
     days: options.days,
@@ -602,7 +608,22 @@ export async function getCreativeIdeaReport(
     limit: options.limit,
     generatedAt: nowIso(),
     note: creativeIntelligenceNote,
-    rows
+    rows,
+    copywriterPrompts: buildCreativePromptRules({
+      pain: seed?.groupBy === "pain" ? seed.value : null,
+      hook: seed?.groupBy === "hook" ? seed.value : null,
+      format: seed?.groupBy === "format" ? seed.value : null
+    }),
+    audienceHypotheses: buildAudienceHypotheses({
+      pain: seed?.groupBy === "pain" ? seed.value : null,
+      hook: seed?.groupBy === "hook" ? seed.value : null,
+      format: seed?.groupBy === "format" ? seed.value : null
+    }),
+    nextCreativeIdeas: buildNextCreativeIdeas({
+      topPains: options.groupBy === "pain" ? rows : [],
+      topHooks: options.groupBy === "hook" ? rows : [],
+      topFormats: options.groupBy === "format" ? rows : []
+    })
   };
 }
 
@@ -641,10 +662,21 @@ export async function getBrainInsightsReport(env: Env, days: number): Promise<Br
     .filter((row) => row.riskLevel === "high" || row.riskScore >= 60)
     .sort((a, b) => b.riskScore - a.riskScore || b.spend - a.spend)
     .slice(0, 5);
+  const copywriterPrompts = buildCreativePromptRules({
+    pain: bestPain,
+    hook: bestHook,
+    format: bestFormat
+  });
+  const audienceHypotheses = buildAudienceHypotheses({
+    pain: bestPain,
+    hook: bestHook,
+    format: bestFormat
+  });
+  const nextCreativeIdeas = buildNextCreativeIdeas({ topPains, topHooks, topFormats });
   const reasonParts = [
-    bestPain ? `Pain "${bestPain}" is among the strongest themes by Meta-attributed CPA when purchase volume is sufficient, otherwise CTR/CPC.` : null,
-    bestHook ? `Hook "${bestHook}" is a leading Meta-side signal.` : null,
-    bestFormat ? `Format "${bestFormat}" is leading by Meta CPA or secondary CTR/CPC signal.` : null
+    bestPain ? `Боль "${bestPain}" среди сильных тем по Meta CPA при достаточном объеме покупок, иначе по CTR/CPC.` : null,
+    bestHook ? `Хук "${bestHook}" выглядит сильным Meta-side сигналом.` : null,
+    bestFormat ? `Формат "${bestFormat}" лидирует по Meta CPA или вторичным CTR/CPC сигналам.` : null
   ].filter(Boolean);
 
   return {
@@ -662,6 +694,9 @@ export async function getBrainInsightsReport(env: Env, days: number): Promise<Br
     watchList,
     cutCandidates,
     creativeRisks,
+    copywriterPrompts,
+    audienceHypotheses,
+    nextCreativeIdeas,
     recommendations: [
       {
         type: "creative_brief",
@@ -669,8 +704,8 @@ export async function getBrainInsightsReport(env: Env, days: number): Promise<Br
         hook: bestHook,
         format: bestFormat,
         reason: reasonParts.length > 0
-          ? `Create 5 new videos around this combination. ${reasonParts.join(" ")}`
-          : "Not enough mapped creative performance data yet. Register and map more creatives before making creative decisions."
+          ? `Создать 5 новых видео вокруг этой комбинации. ${reasonParts.join(" ")}`
+          : "Пока недостаточно mapped creative performance data. Зарегистрируй и замапь больше креативов перед выводами."
       }
     ]
   };
@@ -678,35 +713,48 @@ export async function getBrainInsightsReport(env: Env, days: number): Promise<Br
 
 export function renderBrainInsightsText(report: BrainInsightsReport): string {
   const lines = [
-    "Weekly Creative Intelligence",
-    `Days: ${report.days}`,
+    "Еженедельный Creative Intelligence",
+    `Период, дней: ${report.days}`,
     report.note,
     "",
-    "Best hooks:",
+    "Лучшие хуки:",
     ...renderIdeaList(report.topHooks),
     "",
-    "Best pains:",
+    "Лучшие боли:",
     ...renderIdeaList(report.topPains),
     "",
-    "Best formats:",
+    "Лучшие форматы:",
     ...renderIdeaList(report.topFormats),
     "",
-    "Weak themes:",
+    "Слабые темы:",
     ...renderIdeaList(report.weakThemes),
     "",
-    "Top scale candidates:",
+    "Кандидаты на масштабирование:",
     ...renderCreativeDecisionList(report.topScaleCandidates),
     "",
-    "Watch list:",
+    "Список наблюдения:",
     ...renderCreativeDecisionList(report.watchList),
     "",
-    "Cut candidates:",
+    "Кандидаты на урезание:",
     ...renderCreativeDecisionList(report.cutCandidates),
     "",
-    "Creative risks:",
+    "Риски креативов:",
     ...renderCreativeDecisionList(report.creativeRisks),
     "",
-    "Recommendations:",
+    "Промпты копирайтера:",
+    ...report.copywriterPrompts
+      .slice(0, 3)
+      .map((prompt) => `- ${prompt.promptType}: ${prompt.title}. ${prompt.prompt}`),
+    "",
+    "Гипотезы аудиторий:",
+    ...report.audienceHypotheses
+      .slice(0, 3)
+      .map((hypothesis) => `- ${hypothesis.name}: ${hypothesis.rationale} ${hypothesis.targetingPrompt}`),
+    "",
+    "Следующие креативные идеи:",
+    ...report.nextCreativeIdeas.map((idea) => `- ${idea.promptType}: ${idea.brief}`),
+    "",
+    "Рекомендации:",
     ...report.recommendations.map((recommendation) => `- ${recommendation.reason}`)
   ];
   return `${lines.join("\n")}\n`;
@@ -936,7 +984,7 @@ export function trimReportMetrics(metrics: EntityMetrics[], limit = 50): EntityM
 }
 
 const creativeIntelligenceNote =
-  "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used." as const;
+  "Только Meta-attributed performance. Не используются внутренние покупки NeiroKid, revenue, LTV, renewals, cancels или cohort attribution." as const;
 
 const minClicksForCreativeSignal = 30;
 const minPurchasesForCpaSignal = 1;
@@ -1228,16 +1276,16 @@ function compareIdeaRows(a: CreativeIdeaRow, b: CreativeIdeaRow): number {
 
 function renderIdeaList(rows: CreativeIdeaRow[]): string[] {
   if (rows.length === 0) {
-    return ["- Not enough mapped creative performance data yet."];
+    return ["- Пока недостаточно mapped creative performance data."];
   }
   return rows.map((row) =>
-    `- ${row.value}: ${row.decisionLabel}, health ${row.healthScore}/${row.healthClass}, risk ${row.riskScore}/${row.riskLevel}, creatives ${row.creatives}, Meta purchases ${formatNullable(row.metaPurchases)}, Meta CPA ${formatNullable(row.metaCpa)}, CTR ${formatNumber(row.averageCtr)}%, CPC ${row.averageCpc === null ? "n/a" : formatNumber(row.averageCpc)}, clicks ${row.clicks}`
+    `- ${row.value}: ${row.decisionLabel}, health ${row.healthScore}/${row.healthClass}, risk ${row.riskScore}/${row.riskLevel}, creatives ${row.creatives}, Meta purchases ${formatNullable(row.metaPurchases)}, Meta CPA ${formatNullable(row.metaCpa)}, CTR ${formatNumber(row.averageCtr)}%, CPC ${row.averageCpc === null ? "н/д" : formatNumber(row.averageCpc)}, clicks ${row.clicks}`
   );
 }
 
 function renderCreativeDecisionList(rows: CreativePerformanceRow[]): string[] {
   if (rows.length === 0) {
-    return ["- No matching creative candidates yet."];
+    return ["- Пока нет подходящих креативов-кандидатов."];
   }
   return rows.map((row) =>
     `- ${row.creativeId}: ${row.decisionLabel}, health ${row.healthScore}/${row.healthClass}, risk ${row.riskScore}/${row.riskLevel}, spend ${formatNumber(row.spend)}, Meta purchases ${formatNullable(row.metaPurchases)}, Meta CPA ${formatNullable(row.metaCpa)}. ${row.reasons.slice(0, 2).join(" ")}`
@@ -1412,7 +1460,7 @@ function toInteger(value: unknown): number {
 }
 
 function formatNullable(value: number | null): string {
-  return value === null ? "insufficient data" : formatNumber(value);
+  return value === null ? "недостаточно данных" : formatNumber(value);
 }
 
 function formatNumber(value: number): string {

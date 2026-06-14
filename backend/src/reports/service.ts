@@ -56,8 +56,8 @@ export async function runDailyReport(
       analytics.health.mode === "blended_daily" ? [] : evaluateRules(sortedMetrics);
     const warnings = [
       analytics.health.warning,
-      insights.length === 0 ? "Meta returned no insights for this date." : undefined,
-      analytics.summary.purchases === 0 ? "CPA unavailable: no purchases." : undefined,
+      insights.length === 0 ? "Meta не вернула insights за эту дату." : undefined,
+      analytics.summary.purchases === 0 ? "CPA недоступен: нет покупок." : undefined,
       summarizeBlendedMetrics(insights, analytics.summary, config.usdUahRate).roasMessage
     ].filter((value): value is string => Boolean(value));
     const summary = summarizeBlendedMetrics(insights, analytics.summary, config.usdUahRate);
@@ -85,7 +85,7 @@ export async function runDailyReport(
         usdUahRate: config.usdUahRate,
         attributionMode: analytics.health.mode,
         dateAlignment:
-          "Meta time_range since/until uses ad account timezone Europe/Bucharest; analytics uses user_commercial_daily.date for same YYYY-MM-DD"
+          "Meta time_range since/until использует timezone ad account Europe/Bucharest; analytics использует user_commercial_daily.date за тот же YYYY-MM-DD"
       },
       attribution: analytics.health,
       metrics: sortedMetrics,
@@ -131,7 +131,7 @@ function buildExecutiveSummary(
       cpaUsd: summary.blendedCpaUsd,
       revenueUah: summary.netRevenue,
       roas: summary.blendedRoas,
-      comparisonMessage: "No comparison available."
+      comparisonMessage: "Нет доступного сравнения с предыдущим периодом."
     };
   }
 
@@ -189,30 +189,30 @@ function comparePerformance(
   if (purchasesDown && cpaUp && revenueDown) {
     return {
       icon: "🔴",
-      label: "Worse than previous day",
-      reason: "purchases down, CPA up, and revenue down."
+      label: "Хуже предыдущего дня",
+      reason: "покупки снизились, CPA вырос, выручка снизилась."
     };
   }
 
   if (purchasesUp && cpaDown && revenueUp) {
     return {
       icon: "🟢",
-      label: "Better than previous day",
-      reason: "purchases up, CPA down, and revenue up."
+      label: "Лучше предыдущего дня",
+      reason: "покупки выросли, CPA снизился, выручка выросла."
     };
   }
 
   if (purchasesDown && cpaUp && (revenueStable || revenueUp)) {
     return {
       icon: "🟡",
-      label: "Mixed performance",
-      reason: "purchases down and CPA up, but revenue stable."
+      label: "Смешанная динамика",
+      reason: "покупки снизились и CPA вырос, но выручка стабильна."
     };
   }
 
   return {
     icon: "🟡",
-    label: "Mixed performance",
-    reason: "signals are mixed."
+    label: "Смешанная динамика",
+    reason: "сигналы расходятся."
   };
 }

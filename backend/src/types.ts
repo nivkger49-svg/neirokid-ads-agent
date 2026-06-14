@@ -97,6 +97,51 @@ export interface DecisionScoreFields {
   reasons: string[];
 }
 
+export type CreativePromptType =
+  | "STORYTELLING"
+  | "EXPERT_VIDEO"
+  | "DIRECT_OFFER"
+  | "REFERENCE_ADAPTATION";
+
+export interface CreativePromptRule {
+  promptType: CreativePromptType;
+  priority: number;
+  title: string;
+  structure: string[];
+  prompt: string;
+  recommendedFor: string;
+}
+
+export type AudienceHypothesisType =
+  | "direct_interest"
+  | "adjacent_interest"
+  | "broad_advantage"
+  | "retargeting";
+
+export interface AudienceHypothesis {
+  name: string;
+  type: AudienceHypothesisType;
+  rationale: string;
+  targetingPrompt: string;
+  audienceSizeGuidance: string;
+}
+
+export interface CreativeIdeaRecommendation {
+  promptType: CreativePromptType;
+  pain: string | null;
+  hook: string | null;
+  format: string | null;
+  brief: string;
+  audienceHypotheses: AudienceHypothesis[];
+}
+
+export interface CampaignPreflightCheck {
+  id: string;
+  label: string;
+  status: "pass" | "warn";
+  detail: string;
+}
+
 export interface MetaTopEntity {
   level: EntityLevel;
   entityId: string;
@@ -135,7 +180,7 @@ export interface MetaTopReport {
   sort: MetaTopSort;
   limit: number;
   generatedAt: string;
-  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
+  note: string;
   rows: MetaTopEntity[];
 }
 
@@ -225,7 +270,7 @@ export interface CreativeTopReport {
   sort: CreativeTopSort;
   limit: number;
   generatedAt: string;
-  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
+  note: string;
   rows: CreativePerformanceRow[];
 }
 
@@ -258,15 +303,18 @@ export interface CreativeIdeaReport {
   groupBy: CreativeIdeaGroupBy;
   limit: number;
   generatedAt: string;
-  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
+  note: string;
   rows: CreativeIdeaRow[];
+  copywriterPrompts: CreativePromptRule[];
+  audienceHypotheses: AudienceHypothesis[];
+  nextCreativeIdeas: CreativeIdeaRecommendation[];
 }
 
 export interface BrainInsightsReport {
   ok: true;
   days: number;
   generatedAt: string;
-  note: "Meta-attributed performance only. No NeiroKid internal purchase, revenue, LTV, renewal, cancel, or cohort attribution is used.";
+  note: string;
   topHooks: CreativeIdeaRow[];
   topPains: CreativeIdeaRow[];
   topAngles: CreativeIdeaRow[];
@@ -277,6 +325,9 @@ export interface BrainInsightsReport {
   watchList: CreativePerformanceRow[];
   cutCandidates: CreativePerformanceRow[];
   creativeRisks: CreativePerformanceRow[];
+  copywriterPrompts: CreativePromptRule[];
+  audienceHypotheses: AudienceHypothesis[];
+  nextCreativeIdeas: CreativeIdeaRecommendation[];
   recommendations: Array<{
     type: "creative_brief";
     pain: string | null;
@@ -356,6 +407,7 @@ export interface CreativeLaunchPreview {
   adsets: CreativeLaunchPreviewAdset[];
   ads: CreativeLaunchPreviewAd[];
   warnings: string[];
+  preflightChecklist: CampaignPreflightCheck[];
   safety: {
     status: "SAFE_PAUSED_DRAFT";
     activeLaunchImpossible: true;

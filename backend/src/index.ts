@@ -563,13 +563,13 @@ function validateActionInput(value: CreativeLaunchActionInput): string | null {
 
 function renderMetaTopText(report: MetaTopReport): string {
   const lines = [
-    `Meta Entity History Report`,
-    `Days: ${report.days}`,
-    `Level: ${report.level}`,
-    `Sort: ${report.sort}`,
+    `Отчет по Meta entity history`,
+    `Период, дней: ${report.days}`,
+    `Уровень: ${report.level}`,
+    `Сортировка: ${report.sort}`,
     report.note,
     "",
-    "Rank | Name | ID | Decision | Health | Risk | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days | Reasons"
+    "Ранг | Название | ID | Решение | Health | Risk | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days | Причины"
   ];
 
   report.rows.forEach((row, index) => {
@@ -586,11 +586,11 @@ function renderMetaTopText(report: MetaTopReport): string {
         String(row.clicks),
         `${formatNumber(row.ctr)}%`,
         formatNumber(row.cpm),
-        row.cpc === null ? "n/a" : formatNumber(row.cpc),
-        row.metaPurchases === null ? "insufficient data" : formatNumber(row.metaPurchases),
-        row.metaCpa === null ? "insufficient data" : formatNumber(row.metaCpa),
-        row.metaPurchaseValue === null ? "insufficient data" : formatNumber(row.metaPurchaseValue),
-        row.metaRoas === null ? "insufficient data" : formatNumber(row.metaRoas),
+        row.cpc === null ? "н/д" : formatNumber(row.cpc),
+        row.metaPurchases === null ? "недостаточно данных" : formatNumber(row.metaPurchases),
+        row.metaCpa === null ? "недостаточно данных" : formatNumber(row.metaCpa),
+        row.metaPurchaseValue === null ? "недостаточно данных" : formatNumber(row.metaPurchaseValue),
+        row.metaRoas === null ? "недостаточно данных" : formatNumber(row.metaRoas),
         String(row.activeDays),
         row.reasons.slice(0, 2).join("; ")
       ].join(" | ")
@@ -602,12 +602,12 @@ function renderMetaTopText(report: MetaTopReport): string {
 
 function renderCreativeTopText(report: CreativeTopReport): string {
   const lines = [
-    "Creative Performance Report",
-    `Days: ${report.days}`,
-    `Sort: ${report.sort}`,
+    "Отчет по эффективности креативов",
+    `Период, дней: ${report.days}`,
+    `Сортировка: ${report.sort}`,
     report.note,
     "",
-    "Rank | Creative | Decision | Health | Risk | Hook | Pain | Format | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days | Reasons"
+    "Ранг | Креатив | Решение | Health | Risk | Hook | Pain | Format | Spend | Impressions | Clicks | CTR | CPM | CPC | Meta purchases | Meta CPA | Meta value | Meta ROAS | Active days | Причины"
   ];
 
   report.rows.forEach((row, index) => {
@@ -626,11 +626,11 @@ function renderCreativeTopText(report: CreativeTopReport): string {
         String(row.clicks),
         `${formatNumber(row.ctr)}%`,
         formatNumber(row.cpm),
-        row.cpc === null ? "n/a" : formatNumber(row.cpc),
-        row.metaPurchases === null ? "insufficient data" : formatNumber(row.metaPurchases),
-        row.metaCpa === null ? "insufficient data" : formatNumber(row.metaCpa),
-        row.metaPurchaseValue === null ? "insufficient data" : formatNumber(row.metaPurchaseValue),
-        row.metaRoas === null ? "insufficient data" : formatNumber(row.metaRoas),
+        row.cpc === null ? "н/д" : formatNumber(row.cpc),
+        row.metaPurchases === null ? "недостаточно данных" : formatNumber(row.metaPurchases),
+        row.metaCpa === null ? "недостаточно данных" : formatNumber(row.metaCpa),
+        row.metaPurchaseValue === null ? "недостаточно данных" : formatNumber(row.metaPurchaseValue),
+        row.metaRoas === null ? "недостаточно данных" : formatNumber(row.metaRoas),
         String(row.activeDays),
         row.reasons.slice(0, 2).join("; ")
       ].join(" | ")

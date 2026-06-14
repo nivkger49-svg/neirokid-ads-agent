@@ -14,7 +14,7 @@ export function evaluateRules(metrics: EntityMetrics[]): RuleEvaluation[] {
         entityLevel: metric.level,
         entityId,
         recommendation: "pause_candidate",
-        reason: `Spend is ${formatMoney(metric.spend)} with zero attributed purchases. Report-only recommendation.`
+        reason: `Spend ${formatMoney(metric.spend)} при нуле атрибутированных покупок. Только report-only рекомендация.`
       };
     }
 
@@ -23,7 +23,7 @@ export function evaluateRules(metrics: EntityMetrics[]): RuleEvaluation[] {
         entityLevel: metric.level,
         entityId,
         recommendation: "reduce_candidate",
-        reason: `CPA is ${formatMoney(metric.cpa)}, above the initial ${formatMoney(highCpaThreshold)} threshold.`
+        reason: `CPA ${formatMoney(metric.cpa)} выше стартового порога ${formatMoney(highCpaThreshold)}.`
       };
     }
 
@@ -36,7 +36,7 @@ export function evaluateRules(metrics: EntityMetrics[]): RuleEvaluation[] {
         entityLevel: metric.level,
         entityId,
         recommendation: "scale_candidate",
-        reason: `CPA is ${formatMoney(metric.cpa)} with ${metric.purchases} attributed purchases.`
+        reason: `CPA ${formatMoney(metric.cpa)} при ${metric.purchases} атрибутированных покупках.`
       };
     }
 
@@ -45,7 +45,7 @@ export function evaluateRules(metrics: EntityMetrics[]): RuleEvaluation[] {
         entityLevel: metric.level,
         entityId,
         recommendation: "watch",
-        reason: "Spend exists but purchase volume is not enough for action."
+        reason: "Spend есть, но объема покупок недостаточно для решения."
       };
     }
 
@@ -53,7 +53,7 @@ export function evaluateRules(metrics: EntityMetrics[]): RuleEvaluation[] {
       entityLevel: metric.level,
       entityId,
       recommendation: "keep",
-      reason: "No report-only rule flagged this entity."
+      reason: "Report-only правила не нашли проблем по этой сущности."
     };
   });
 }

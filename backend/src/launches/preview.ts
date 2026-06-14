@@ -1,4 +1,5 @@
 import type { CreativeLaunchPreview, CreativeLaunchRequest } from "../types";
+import { buildCampaignPreflightChecklist } from "../brain/promptRules";
 
 const maxCreatives = 10;
 const maxBidCaps = 10;
@@ -180,7 +181,7 @@ export function buildLaunchPreview(
     })
   );
 
-  return {
+  const previewBase: Omit<CreativeLaunchPreview, "preflightChecklist"> = {
     account: account.key,
     accountId: account.accountId,
     campaignName: plan.campaignName,
@@ -195,9 +196,9 @@ export function buildLaunchPreview(
     adsets,
     ads,
     warnings: [
-      "Meta-side draft creation only. All entities must stay PAUSED.",
-      "No existing campaigns, adsets, ads, budgets, pixels, events, or billing settings may be changed.",
-      "Copy variants do not multiply ads in v1. The first-priority copy variant is used for the ad creative; other variants remain stored for future copy testing."
+      "Только Meta-side draft creation. Все сущности должны оставаться PAUSED.",
+      "Существующие campaigns, adsets, ads, budgets, pixels, events и billing settings менять нельзя.",
+      "Copy variants не размножают ads в v1. Для ad creative используется первый приоритетный copy variant; остальные остаются сохраненными для будущих copy tests."
     ],
     safety: {
       status: "SAFE_PAUSED_DRAFT",
@@ -208,6 +209,11 @@ export function buildLaunchPreview(
     validation: {
       ok: true
     }
+  };
+
+  return {
+    ...previewBase,
+    preflightChecklist: buildCampaignPreflightChecklist(plan, previewBase)
   };
 }
 

@@ -76,7 +76,7 @@ export function calculateDecisionScore(
       [trendScore, 0.15]
     ]);
     reasons.push(
-      `purchase-mode: Meta purchases ${formatNumber(current.metaPurchases ?? 0)}, Meta CPA ${formatNullable(current.metaCpa)}`
+      `режим покупок: Meta purchases ${formatNumber(current.metaPurchases ?? 0)}, Meta CPA ${formatNullable(current.metaCpa)}`
     );
   } else {
     const trafficScore = weightedAverage([
@@ -86,7 +86,7 @@ export function calculateDecisionScore(
       [trendScore, 0.1]
     ]);
     score = trafficScore * 0.82;
-    reasons.push("insufficient_purchase_data: using traffic-mode score from CTR, CPC, volume, and trend signals");
+    reasons.push("insufficient_purchase_data: используется traffic-mode score по CTR, CPC, объему и тренду");
   }
 
   score = clampScore(score * dataConfidence + 50 * (1 - dataConfidence));
@@ -104,13 +104,13 @@ export function calculateDecisionScore(
   });
 
   if (dataConfidence < 0.55) {
-    reasons.push("low data confidence: decision should be treated as directional only");
+    reasons.push("низкая уверенность данных: решение считать только направляющим сигналом");
   }
   if (flags.length > 0) {
     reasons.push(...flags.map((flag) => explainFlag(flag)));
   }
   if (previous) {
-    reasons.push(`trend score ${Math.round(trendScore)} from previous-period comparison`);
+    reasons.push(`trend score ${Math.round(trendScore)} из сравнения с предыдущим периодом`);
   }
 
   return {
@@ -377,7 +377,7 @@ function clampScore(value: number): number {
 }
 
 function formatNullable(value: number | null): string {
-  return value === null ? "insufficient data" : formatNumber(value);
+  return value === null ? "недостаточно данных" : formatNumber(value);
 }
 
 function formatNumber(value: number): string {
@@ -386,11 +386,11 @@ function formatNumber(value: number): string {
 
 function explainFlag(flag: string): string {
   const explanations: Record<string, string> = {
-    spend_with_zero_purchases: "spend with zero Meta purchases",
-    high_spend_low_purchases: "high spend with low Meta purchase volume",
-    cpa_above_target: "Meta CPA is above target",
-    high_clicks_no_purchase: "high clicks with no Meta purchases",
-    low_ctr_high_spend: "low CTR with meaningful spend"
+    spend_with_zero_purchases: "есть spend без Meta purchases",
+    high_spend_low_purchases: "высокий spend при низком объеме Meta purchases",
+    cpa_above_target: "Meta CPA выше целевого уровня",
+    high_clicks_no_purchase: "много кликов без Meta purchases",
+    low_ctr_high_spend: "низкий CTR при значимом spend"
   };
   return explanations[flag] ?? flag;
 }
