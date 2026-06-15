@@ -279,6 +279,22 @@ npm run brain:sync-launched
 
 The sync command scans `creatives/`, reuses existing `creative_registry` rows when available, creates/reuses hypotheses by exact `pain + angle + hook`, and links creatives to hypotheses. It performs zero Meta calls.
 
+Main account historical discovery:
+
+```bash
+npm run history:discover-main
+npm run history:discover-main -- --date-preset last_90d --limit 50
+```
+
+This command is read-only and uses the main report account (`AD_ACCOUNT_MAIN` or `META_AD_ACCOUNT_ID`). It does not write to Meta or `ADS_AGENT_DB`.
+It samples ads with `spend > 0`, fetches campaign/adset/ad/creative fields plus ad-level insights, and writes a sanitized local file to:
+
+```text
+.tmp/history/main-account-discovery.json
+```
+
+Historical discovery is for schema validation only. Do not run a full import until the import schema is reviewed and the user explicitly approves `HISTORY IMPORT APPROVED`.
+
 Brain v1 ranking rules:
 
 - use Meta-attributed CPA when the row has at least `1` Meta purchase;

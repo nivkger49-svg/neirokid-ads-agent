@@ -94,8 +94,8 @@ function normalizeInsight(config: AppConfig, level: EntityLevel, row: MetaInsigh
   const actions = readActions(row.actions);
   const actionValues = readActions(row.action_values);
   const purchaseRoas = readActions(row.purchase_roas);
-  const metaPurchases = sumPurchaseMetrics(actions);
-  const metaPurchaseValue = sumPurchaseMetrics(actionValues);
+  const metaPurchases = pickPurchaseMetric(actions);
+  const metaPurchaseValue = pickPurchaseMetric(actionValues);
   const metaRoas = firstPurchaseMetric(purchaseRoas) ?? (spend > 0 && metaPurchaseValue > 0 ? metaPurchaseValue / spend : null);
   return {
     account_id: normalizeAccountId(readString(row.account_id) ?? config.metaAdAccountId),
@@ -149,10 +149,17 @@ function toInteger(value: string | MetaActionRow[] | undefined): number {
   return Math.trunc(toNumber(value));
 }
 
-function sumPurchaseMetrics(rows: MetaActionRow[] | undefined): number {
-  return (rows ?? [])
-    .filter((row) => isPurchaseAction(row.action_type))
-    .reduce((sum, row) => sum + toNumber(row.value), 0);
+function pickPurchaseMetric(rows: MetaActionRow[] | undefined): number {
+  const candidates = rows ?? [];
+  for (const actionType of purchaseActionPriority) {
+    const row = candidates.find((candidate) => candidate.action_type === actionType);
+    const value = toNumber(row?.value);
+    if (value > 0) {
+      return value;
+    }
+  }
+  const fallback = candidates.find((candidate) => isPurchaseAction(candidate.action_type));
+  return toNumber(fallback?.value);
 }
 
 function firstPurchaseMetric(rows: MetaActionRow[] | undefined): number | null {
@@ -170,3 +177,14 @@ function isPurchaseAction(actionType: string): boolean {
     normalized.includes("purchase") ||
     normalized.includes("fb_pixel_purchase");
 }
+
+const purchaseActionPriority = [
+  "offsite_conversion.fb_pixel_purchase",
+  "purchase",
+  "onsite_web_purchase",
+  "web_in_store_purchase",
+  "omni_purchase",
+  "onsite_web_app_purchase",
+  "web_app_in_store_purchase",
+  "offsite_purchase_add_20_s_calls"
+];
