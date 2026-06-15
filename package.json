@@ -17,7 +17,8 @@
     "launcher:create-draft": "node scripts/launcher-create-draft.mjs",
     "flow:new-test": "node scripts/flow-new-test.mjs",
     "creative:intake:preview": "node scripts/creative-intake.mjs preview",
-    "creative:intake:approve": "node scripts/creative-intake.mjs approve"
+    "creative:intake:approve": "node scripts/creative-intake.mjs approve",
+    "brain:sync-launched": "node scripts/hypothesis-sync-launched.mjs"
   },
   "dependencies": {},
   "devDependencies": {

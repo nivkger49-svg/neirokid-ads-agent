@@ -70,6 +70,18 @@ export type MetaTopSort =
   | "highest_meta_purchases"
   | "highest_meta_roas";
 export type CreativeStatus = "IDEA" | "READY" | "TESTING" | "WINNER" | "LOSER" | "ARCHIVED";
+export type HypothesisStatus = "IDEA" | "READY" | "TESTING" | "WINNER" | "LOSER" | "ARCHIVED";
+export type HypothesisTestGoal = "HOOK" | "PAIN" | "ANGLE" | "FORMAT" | "PROOF" | "OFFER";
+export type HypothesisDecision =
+  | "INSUFFICIENT_DATA"
+  | "PROMISING"
+  | "WINNER_CANDIDATE"
+  | "WINNER"
+  | "WEAK_HOOK"
+  | "WEAK_OFFER"
+  | "NO_CONVERSION"
+  | "KILL"
+  | "SCALE";
 export type CreativeTopSort =
   | "ctr"
   | "lowest_cpc"
@@ -234,6 +246,89 @@ export interface CreativeMetaMappingRecord {
   adId: string | null;
   metaVideoId: string | null;
   createdAt: string;
+}
+
+export interface CreativeHypothesisInput {
+  hypothesisNumber?: string;
+  pain?: string;
+  angle?: string;
+  hook?: string;
+  proof?: string;
+  format?: string;
+  visual?: string;
+  offer?: string;
+  cta?: string;
+  testGoal: HypothesisTestGoal;
+  parentHypothesisId?: string;
+  status?: HypothesisStatus;
+  notes?: string;
+}
+
+export interface CreativeHypothesisRecord {
+  id: string;
+  hypothesisNumber: string;
+  pain: string | null;
+  angle: string | null;
+  hook: string | null;
+  proof: string | null;
+  format: string | null;
+  visual: string | null;
+  offer: string | null;
+  cta: string | null;
+  testGoal: HypothesisTestGoal;
+  parentHypothesisId: string | null;
+  status: HypothesisStatus;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreativeHypothesisMappingRecord {
+  id: string;
+  hypothesisId: string;
+  creativeId: string;
+  createdAt: string;
+}
+
+export interface HypothesisMatrixRow {
+  hypothesisId: string;
+  hypothesisNumber: string;
+  pain: string | null;
+  angle: string | null;
+  hook: string | null;
+  proof: string | null;
+  format: string | null;
+  visual: string | null;
+  offer: string | null;
+  cta: string | null;
+  testGoal: HypothesisTestGoal;
+  parentHypothesisId: string | null;
+  status: HypothesisStatus;
+  linkedCreativesCount: number;
+  creativeIds: string[];
+  spend: number;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  cpc: number | null;
+  cpm: number;
+  metaPurchases: number | null;
+  metaCpa: number | null;
+  metaPurchaseValue: number | null;
+  metaRoas: number | null;
+  activeDays: number;
+  decision: HypothesisDecision;
+  confidenceScore: number;
+  reasons: string[];
+}
+
+export interface HypothesisMatrixReport {
+  ok: true;
+  days: number;
+  limit: number;
+  generatedAt: string;
+  note: string;
+  rows: HypothesisMatrixRow[];
 }
 
 export interface CreativePerformanceRow {

@@ -235,6 +235,50 @@ curl -H "x-api-key: XXX" "http://127.0.0.1:8787/creative/ideas?days=30&groupBy=h
 curl -H "x-api-key: XXX" "http://127.0.0.1:8787/brain/insights?days=30"
 ```
 
+Hypothesis Matrix v1 endpoints:
+
+```bash
+curl -X POST -H "x-api-key: XXX" -H "content-type: application/json" \
+  "http://127.0.0.1:8787/hypotheses/register" \
+  --data '{
+    "pain": "дитина не слухається",
+    "angle": "це не характер, а нервова система",
+    "hook": "Я думала, він мене ігнорує...",
+    "proof": "історія мами / пояснення через нервову систему",
+    "format": "UGC",
+    "visual": "мама говорить у камеру",
+    "offer": "Нейровправи",
+    "cta": "LEARN_MORE",
+    "testGoal": "HOOK",
+    "status": "TESTING"
+  }'
+
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/hypotheses"
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/hypotheses/H-001"
+
+curl -X POST -H "x-api-key: XXX" -H "content-type: application/json" \
+  "http://127.0.0.1:8787/hypotheses/H-001/link-creative" \
+  --data '{"creativeId":"NK-2026-001"}'
+
+curl -H "x-api-key: XXX" "http://127.0.0.1:8787/brain/matrix?days=30"
+```
+
+Hypothesis Matrix model:
+
+- one hypothesis can have many creatives;
+- `status` is lifecycle: `IDEA`, `READY`, `TESTING`, `WINNER`, `LOSER`, `ARCHIVED`;
+- `decision` is the current recommendation: `INSUFFICIENT_DATA`, `PROMISING`, `WINNER_CANDIDATE`, `WINNER`, `WEAK_HOOK`, `WEAK_OFFER`, `NO_CONVERSION`, `KILL`, or `SCALE`;
+- `testGoal` must be one of `HOOK`, `PAIN`, `ANGLE`, `FORMAT`, `PROOF`, `OFFER`;
+- metrics are not stored manually in the matrix. They are calculated through `hypothesis_id -> creative_id -> Meta mapping -> meta_daily_metrics`.
+
+Sync already launched local creatives into the matrix after the Worker has these endpoints deployed:
+
+```bash
+npm run brain:sync-launched
+```
+
+The sync command scans `creatives/`, reuses existing `creative_registry` rows when available, creates/reuses hypotheses by exact `pain + angle + hook`, and links creatives to hypotheses. It performs zero Meta calls.
+
 Brain v1 ranking rules:
 
 - use Meta-attributed CPA when the row has at least `1` Meta purchase;

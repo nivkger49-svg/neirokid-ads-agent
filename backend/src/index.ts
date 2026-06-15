@@ -2,15 +2,20 @@ import { getConfigForAccount, getOptionalConfig, resolveLaunchAccount } from "./
 import {
   addCreativeLaunchAction,
   createCreativeMetaMapping,
+  createCreativeHypothesis,
   createCreativeLaunch,
   getBrainInsightsReport,
+  getCreativeHypothesis,
   getCreativeIdeaReport,
   getCreativeLaunchDetails,
   getCreativeRegistry,
   getCreativeTopReport,
+  getHypothesisMatrixReport,
   getLatestReport,
   getMetaTopReport,
   getReportByDate,
+  linkCreativeToHypothesis,
+  listCreativeHypotheses,
   renderBrainInsightsText,
   updateCreativeLaunchStatus,
   upsertCreativeRegistry
@@ -31,6 +36,8 @@ import type {
   CreativeTopSort,
   EntityLevel,
   Env,
+  HypothesisStatus,
+  HypothesisTestGoal,
   MetaTopReport,
   MetaTopSort
 } from "./types";
@@ -199,6 +206,78 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
     const mapping = await createCreativeMetaMapping(env, parsed);
     return jsonResponse({ ok: true, mapping });
+  }
+
+  if (request.method === "POST" && path === "/hypotheses/register") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const parsed = parseCreativeHypothesisInput(await request.json());
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const hypothesis = await createCreativeHypothesis(env, parsed);
+    return jsonResponse({ ok: true, hypothesis });
+  }
+
+  if (request.method === "GET" && path === "/hypotheses") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const limit = Number(url.searchParams.get("limit") ?? 50);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      return jsonResponse({ error: "limit must be an integer between 1 and 200" }, { status: 400 });
+    }
+    const rows = await listCreativeHypotheses(env, { limit });
+    return jsonResponse({ ok: true, count: rows.length, rows });
+  }
+
+  if (request.method === "GET" && path === "/brain/matrix") {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const parsed = parseDaysLimit(url.searchParams, { defaultDays: 30, maxDays: 365 });
+    if ("error" in parsed) {
+      return jsonResponse({ error: parsed.error }, { status: 400 });
+    }
+    const report = await getHypothesisMatrixReport(env, parsed);
+    return jsonResponse(report);
+  }
+
+  const hypothesisLinkMatch = path.match(/^\/hypotheses\/([^/]+)\/link-creative$/);
+  if (request.method === "POST" && hypothesisLinkMatch) {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const body = (await request.json()) as Record<string, unknown>;
+    const creativeId = readOptionalString(body.creativeId);
+    if (!creativeId) {
+      return jsonResponse({ error: "creativeId is required." }, { status: 400 });
+    }
+    try {
+      const mapping = await linkCreativeToHypothesis(env, decodeURIComponent(hypothesisLinkMatch[1]), creativeId);
+      return jsonResponse({ ok: true, mapping });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return jsonResponse({ error: message }, { status: message.includes("not found") ? 404 : 400 });
+    }
+  }
+
+  const hypothesisMatch = path.match(/^\/hypotheses\/([^/]+)$/);
+  if (request.method === "GET" && hypothesisMatch) {
+    const authResponse = requireReportApiKey(request, env);
+    if (authResponse) {
+      return authResponse;
+    }
+    const hypothesis = await getCreativeHypothesis(env, decodeURIComponent(hypothesisMatch[1]));
+    if (!hypothesis) {
+      return jsonResponse({ error: "Hypothesis not found" }, { status: 404 });
+    }
+    return jsonResponse({ ok: true, hypothesis });
   }
 
   if (request.method === "GET" && path === "/creative/top") {
@@ -429,6 +508,14 @@ function isCreativeStatus(value: string): value is CreativeStatus {
   return value === "IDEA" || value === "READY" || value === "TESTING" || value === "WINNER" || value === "LOSER" || value === "ARCHIVED";
 }
 
+function isHypothesisStatus(value: string): value is HypothesisStatus {
+  return value === "IDEA" || value === "READY" || value === "TESTING" || value === "WINNER" || value === "LOSER" || value === "ARCHIVED";
+}
+
+function isHypothesisTestGoal(value: string): value is HypothesisTestGoal {
+  return value === "HOOK" || value === "PAIN" || value === "ANGLE" || value === "FORMAT" || value === "PROOF" || value === "OFFER";
+}
+
 function parseCreativeRegistryInput(value: unknown): CreativeRegistryInput | { error: string } {
   if (!value || typeof value !== "object") {
     return { error: "Creative payload must be an object." };
@@ -479,6 +566,52 @@ function parseCreativeMetaMappingInput(value: unknown): CreativeMetaMappingInput
     return { error: "At least one of campaignId, adsetId, adId, metaVideoId is required." };
   }
   return mapping;
+}
+
+function parseCreativeHypothesisInput(value: unknown):
+  | {
+      hypothesisNumber?: string;
+      pain?: string;
+      angle?: string;
+      hook?: string;
+      proof?: string;
+      format?: string;
+      visual?: string;
+      offer?: string;
+      cta?: string;
+      testGoal: HypothesisTestGoal;
+      parentHypothesisId?: string;
+      status?: HypothesisStatus;
+      notes?: string;
+    }
+  | { error: string } {
+  if (!value || typeof value !== "object") {
+    return { error: "Hypothesis payload must be an object." };
+  }
+  const body = value as Record<string, unknown>;
+  const testGoal = readOptionalString(body.testGoal);
+  if (!testGoal || !isHypothesisTestGoal(testGoal)) {
+    return { error: "testGoal must be one of: HOOK, PAIN, ANGLE, FORMAT, PROOF, OFFER." };
+  }
+  const status = readOptionalString(body.status);
+  if (status && !isHypothesisStatus(status)) {
+    return { error: "status must be one of: IDEA, READY, TESTING, WINNER, LOSER, ARCHIVED." };
+  }
+  return {
+    hypothesisNumber: readOptionalString(body.hypothesisNumber),
+    pain: readOptionalString(body.pain),
+    angle: readOptionalString(body.angle),
+    hook: readOptionalString(body.hook),
+    proof: readOptionalString(body.proof),
+    format: readOptionalString(body.format),
+    visual: readOptionalString(body.visual),
+    offer: readOptionalString(body.offer),
+    cta: readOptionalString(body.cta),
+    testGoal,
+    parentHypothesisId: readOptionalString(body.parentHypothesisId),
+    status: status as HypothesisStatus | undefined,
+    notes: readOptionalString(body.notes)
+  };
 }
 
 function parseCreativeTopParams(searchParams: URLSearchParams):

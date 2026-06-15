@@ -6,6 +6,9 @@ import type {
   CreativeLaunchPreview,
   CreativeLaunchRequest,
   CreativeLaunchStatus,
+  CreativeHypothesisInput,
+  CreativeHypothesisMappingRecord,
+  CreativeHypothesisRecord,
   CreativeIdeaGroupBy,
   CreativeIdeaReport,
   CreativeIdeaRow,
@@ -21,6 +24,11 @@ import type {
   EntityLevel,
   EntityMetrics,
   Env,
+  HypothesisDecision,
+  HypothesisMatrixReport,
+  HypothesisMatrixRow,
+  HypothesisStatus,
+  HypothesisTestGoal,
   MetaInsight,
   MetaTopEntity,
   MetaTopReport,
@@ -577,6 +585,155 @@ export async function createCreativeMetaMapping(
   return normalizeCreativeMetaMapping(row);
 }
 
+export async function createCreativeHypothesis(
+  env: Env,
+  input: CreativeHypothesisInput
+): Promise<CreativeHypothesisRecord> {
+  const id = crypto.randomUUID();
+  const now = nowIso();
+  const hypothesisNumber = input.hypothesisNumber ?? await nextHypothesisNumber(env);
+  const status = input.status ?? "READY";
+  await env.ADS_AGENT_DB.prepare(
+    `INSERT INTO creative_hypotheses (
+       id, hypothesis_number, pain, angle, hook, proof, format, visual,
+       offer, cta, test_goal, parent_hypothesis_id, status, notes, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      hypothesisNumber,
+      input.pain ?? null,
+      input.angle ?? null,
+      input.hook ?? null,
+      input.proof ?? null,
+      input.format ?? null,
+      input.visual ?? null,
+      input.offer ?? null,
+      input.cta ?? null,
+      input.testGoal,
+      input.parentHypothesisId ?? null,
+      status,
+      input.notes ?? null,
+      now,
+      now
+    )
+    .run();
+
+  const row = await getCreativeHypothesisRow(env, id);
+  if (!row) {
+    throw new Error("Creative hypothesis write failed.");
+  }
+  return normalizeCreativeHypothesis(row);
+}
+
+export async function listCreativeHypotheses(
+  env: Env,
+  options: { limit: number }
+): Promise<CreativeHypothesisRecord[]> {
+  const rows = await env.ADS_AGENT_DB.prepare(
+    `SELECT id, hypothesis_number, pain, angle, hook, proof, format, visual,
+            offer, cta, test_goal, parent_hypothesis_id, status, notes, created_at, updated_at
+     FROM creative_hypotheses
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(options.limit)
+    .all<CreativeHypothesisRow>();
+
+  return (rows.results ?? []).map(normalizeCreativeHypothesis);
+}
+
+export async function getCreativeHypothesis(
+  env: Env,
+  hypothesisId: string
+): Promise<(CreativeHypothesisRecord & { linkedCreatives: CreativeRegistryRecord[] }) | null> {
+  const row = await getCreativeHypothesisRow(env, hypothesisId);
+  if (!row) {
+    return null;
+  }
+  const linked = await env.ADS_AGENT_DB.prepare(
+    `SELECT cr.creative_id, cr.created_at, cr.updated_at, cr.title, cr.hook, cr.pain, cr.angle,
+            cr.format, cr.offer, cr.cta, cr.language, cr.notes, cr.status, cr.source_file, cr.meta_video_id
+     FROM creative_hypothesis_mapping chm
+     INNER JOIN creative_registry cr
+       ON cr.creative_id = chm.creative_id
+     WHERE chm.hypothesis_id = ?
+     ORDER BY chm.created_at ASC`
+  )
+    .bind(hypothesisId)
+    .all<CreativeRegistryRow>();
+
+  return {
+    ...normalizeCreativeHypothesis(row),
+    linkedCreatives: (linked.results ?? []).map(normalizeCreativeRegistry)
+  };
+}
+
+export async function linkCreativeToHypothesis(
+  env: Env,
+  hypothesisId: string,
+  creativeId: string
+): Promise<CreativeHypothesisMappingRecord> {
+  const hypothesis = await getCreativeHypothesisRow(env, hypothesisId);
+  if (!hypothesis) {
+    throw new Error("Hypothesis not found.");
+  }
+  const creative = await getCreativeRegistry(env, creativeId);
+  if (!creative) {
+    throw new Error("Creative not found.");
+  }
+
+  const existing = await env.ADS_AGENT_DB.prepare(
+    `SELECT id, hypothesis_id, creative_id, created_at
+     FROM creative_hypothesis_mapping
+     WHERE hypothesis_id = ? AND creative_id = ?`
+  )
+    .bind(hypothesisId, creativeId)
+    .first<CreativeHypothesisMappingRow>();
+
+  if (existing) {
+    return normalizeCreativeHypothesisMapping(existing);
+  }
+
+  const id = crypto.randomUUID();
+  await env.ADS_AGENT_DB.prepare(
+    `INSERT INTO creative_hypothesis_mapping (id, hypothesis_id, creative_id, created_at)
+     VALUES (?, ?, ?, ?)`
+  )
+    .bind(id, hypothesisId, creativeId, nowIso())
+    .run();
+
+  const row = await env.ADS_AGENT_DB.prepare(
+    `SELECT id, hypothesis_id, creative_id, created_at
+     FROM creative_hypothesis_mapping
+     WHERE id = ?`
+  )
+    .bind(id)
+    .first<CreativeHypothesisMappingRow>();
+
+  if (!row) {
+    throw new Error("Creative hypothesis mapping write failed.");
+  }
+  return normalizeCreativeHypothesisMapping(row);
+}
+
+export async function getHypothesisMatrixReport(
+  env: Env,
+  options: { days: number; limit: number }
+): Promise<HypothesisMatrixReport> {
+  const rows = await getHypothesisMatrixRows(env, options.days);
+  return {
+    ok: true,
+    days: options.days,
+    limit: options.limit,
+    generatedAt: nowIso(),
+    note: creativeIntelligenceNote,
+    rows: rows
+      .sort(compareHypothesisMatrixRows)
+      .slice(0, options.limit)
+  };
+}
+
 export async function getCreativeTopReport(
   env: Env,
   options: { days: number; sort: CreativeTopSort; limit: number }
@@ -871,6 +1028,32 @@ interface CreativeMetaMappingRow {
   created_at: string;
 }
 
+interface CreativeHypothesisRow {
+  id: string;
+  hypothesis_number: string;
+  pain: string | null;
+  angle: string | null;
+  hook: string | null;
+  proof: string | null;
+  format: string | null;
+  visual: string | null;
+  offer: string | null;
+  cta: string | null;
+  test_goal: HypothesisTestGoal;
+  parent_hypothesis_id: string | null;
+  status: HypothesisStatus;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CreativeHypothesisMappingRow {
+  id: string;
+  hypothesis_id: string;
+  creative_id: string;
+  created_at: string;
+}
+
 interface CreativePerformanceSqlRow {
   creative_id: string;
   title: string | null;
@@ -887,6 +1070,32 @@ interface CreativePerformanceSqlRow {
   meta_purchase_rows: number;
   meta_purchase_value_rows: number;
   active_days: number;
+}
+
+interface HypothesisMatrixSqlRow {
+  hypothesis_id: string;
+  hypothesis_number: string;
+  pain: string | null;
+  angle: string | null;
+  hook: string | null;
+  proof: string | null;
+  format: string | null;
+  visual: string | null;
+  offer: string | null;
+  cta: string | null;
+  test_goal: HypothesisTestGoal;
+  parent_hypothesis_id: string | null;
+  status: HypothesisStatus;
+  linked_creatives_count: number;
+  creative_ids: string | null;
+  spend: number | null;
+  impressions: number | null;
+  clicks: number | null;
+  meta_purchases: number | null;
+  meta_purchase_value: number | null;
+  meta_purchase_rows: number | null;
+  meta_purchase_value_rows: number | null;
+  active_days: number | null;
 }
 
 export interface StoredReport {
@@ -979,6 +1188,67 @@ function normalizeCreativeMetaMapping(row: CreativeMetaMappingRow): CreativeMeta
   };
 }
 
+function normalizeCreativeHypothesis(row: CreativeHypothesisRow): CreativeHypothesisRecord {
+  return {
+    id: row.id,
+    hypothesisNumber: row.hypothesis_number,
+    pain: row.pain,
+    angle: row.angle,
+    hook: row.hook,
+    proof: row.proof,
+    format: row.format,
+    visual: row.visual,
+    offer: row.offer,
+    cta: row.cta,
+    testGoal: row.test_goal,
+    parentHypothesisId: row.parent_hypothesis_id,
+    status: row.status,
+    notes: row.notes,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function normalizeCreativeHypothesisMapping(
+  row: CreativeHypothesisMappingRow
+): CreativeHypothesisMappingRecord {
+  return {
+    id: row.id,
+    hypothesisId: row.hypothesis_id,
+    creativeId: row.creative_id,
+    createdAt: row.created_at
+  };
+}
+
+async function getCreativeHypothesisRow(
+  env: Env,
+  hypothesisId: string
+): Promise<CreativeHypothesisRow | null> {
+  return env.ADS_AGENT_DB.prepare(
+    `SELECT id, hypothesis_number, pain, angle, hook, proof, format, visual,
+            offer, cta, test_goal, parent_hypothesis_id, status, notes, created_at, updated_at
+     FROM creative_hypotheses
+     WHERE id = ? OR hypothesis_number = ?`
+  )
+    .bind(hypothesisId, hypothesisId)
+    .first<CreativeHypothesisRow>();
+}
+
+async function nextHypothesisNumber(env: Env): Promise<string> {
+  const row = await env.ADS_AGENT_DB.prepare(
+    `SELECT hypothesis_number
+     FROM creative_hypotheses
+     WHERE hypothesis_number LIKE 'H-%'
+     ORDER BY hypothesis_number DESC
+     LIMIT 1`
+  )
+    .first<{ hypothesis_number: string }>();
+  const next = row?.hypothesis_number
+    ? Number(row.hypothesis_number.replace(/^H-/, "")) + 1
+    : 1;
+  return `H-${String(Number.isFinite(next) ? next : 1).padStart(3, "0")}`;
+}
+
 export function trimReportMetrics(metrics: EntityMetrics[], limit = 50): EntityMetrics[] {
   return [...metrics].sort((a, b) => b.spend - a.spend).slice(0, limit);
 }
@@ -988,6 +1258,190 @@ const creativeIntelligenceNote =
 
 const minClicksForCreativeSignal = 30;
 const minPurchasesForCpaSignal = 1;
+
+async function getHypothesisMatrixRows(env: Env, days: number): Promise<HypothesisMatrixRow[]> {
+  const rows = await env.ADS_AGENT_DB.prepare(
+    `WITH run_accounts AS (
+       SELECT
+         r.id,
+         r.report_date,
+         COALESCE(m.account_id, '') AS account_id,
+         ROW_NUMBER() OVER (
+           PARTITION BY r.report_date, COALESCE(m.account_id, '')
+           ORDER BY COALESCE(r.finished_at, r.started_at) DESC, r.started_at DESC
+         ) AS rn
+       FROM report_runs r
+       INNER JOIN meta_daily_metrics m
+         ON m.report_run_id = r.id
+        AND m.report_date = r.report_date
+       WHERE r.status = 'finished'
+         AND r.report_date >= date('now', ?)
+     ),
+     latest_runs AS (
+       SELECT id, report_date, account_id
+       FROM run_accounts
+       WHERE rn = 1
+     ),
+     mapped_metrics AS (
+       SELECT
+         ch.id AS hypothesis_id,
+         chm.creative_id,
+         m.report_date,
+         MAX(m.spend) AS spend,
+         MAX(m.impressions) AS impressions,
+         MAX(m.clicks) AS clicks,
+         MAX(COALESCE(m.meta_purchases, 0)) AS meta_purchases,
+         MAX(COALESCE(m.meta_purchase_value, 0)) AS meta_purchase_value,
+         MAX(CASE WHEN m.meta_purchases IS NULL THEN 0 ELSE 1 END) AS meta_purchase_rows,
+         MAX(CASE WHEN m.meta_purchase_value IS NULL THEN 0 ELSE 1 END) AS meta_purchase_value_rows
+       FROM creative_hypotheses ch
+       INNER JOIN creative_hypothesis_mapping chm
+         ON chm.hypothesis_id = ch.id
+       INNER JOIN creative_meta_mapping cmm
+         ON cmm.creative_id = chm.creative_id
+       INNER JOIN meta_daily_metrics m
+         ON (
+           (cmm.ad_id IS NOT NULL AND m.ad_id = cmm.ad_id)
+           OR (cmm.ad_id IS NULL AND cmm.adset_id IS NOT NULL AND m.adset_id = cmm.adset_id)
+           OR (cmm.ad_id IS NULL AND cmm.adset_id IS NULL AND cmm.campaign_id IS NOT NULL AND m.campaign_id = cmm.campaign_id)
+         )
+       INNER JOIN latest_runs lr
+         ON lr.id = m.report_run_id
+        AND lr.report_date = m.report_date
+        AND lr.account_id = COALESCE(m.account_id, '')
+       GROUP BY ch.id, chm.creative_id, m.report_date, m.id
+     ),
+     aggregated_metrics AS (
+       SELECT
+         hypothesis_id,
+         SUM(spend) AS spend,
+         SUM(impressions) AS impressions,
+         SUM(clicks) AS clicks,
+         SUM(meta_purchases) AS meta_purchases,
+         SUM(meta_purchase_value) AS meta_purchase_value,
+         SUM(meta_purchase_rows) AS meta_purchase_rows,
+         SUM(meta_purchase_value_rows) AS meta_purchase_value_rows,
+         COUNT(DISTINCT report_date) AS active_days
+       FROM mapped_metrics
+       GROUP BY hypothesis_id
+     ),
+     linked_creatives AS (
+       SELECT
+         hypothesis_id,
+         COUNT(DISTINCT creative_id) AS linked_creatives_count,
+         GROUP_CONCAT(DISTINCT creative_id) AS creative_ids
+       FROM creative_hypothesis_mapping
+       GROUP BY hypothesis_id
+     )
+     SELECT
+       ch.id AS hypothesis_id,
+       ch.hypothesis_number,
+       ch.pain,
+       ch.angle,
+       ch.hook,
+       ch.proof,
+       ch.format,
+       ch.visual,
+       ch.offer,
+       ch.cta,
+       ch.test_goal,
+       ch.parent_hypothesis_id,
+       ch.status,
+       COALESCE(lc.linked_creatives_count, 0) AS linked_creatives_count,
+       lc.creative_ids,
+       am.spend,
+       am.impressions,
+       am.clicks,
+       am.meta_purchases,
+       am.meta_purchase_value,
+       am.meta_purchase_rows,
+       am.meta_purchase_value_rows,
+       am.active_days
+     FROM creative_hypotheses ch
+     LEFT JOIN linked_creatives lc
+       ON lc.hypothesis_id = ch.id
+     LEFT JOIN aggregated_metrics am
+       ON am.hypothesis_id = ch.id`
+  )
+    .bind(`-${Math.max(days - 1, 0)} days`)
+    .all<HypothesisMatrixSqlRow>();
+
+  return (rows.results ?? []).map(normalizeHypothesisMatrixRow);
+}
+
+function normalizeHypothesisMatrixRow(row: HypothesisMatrixSqlRow): HypothesisMatrixRow {
+  const spend = toNumber(row.spend);
+  const impressions = toInteger(row.impressions);
+  const clicks = toInteger(row.clicks);
+  const metaPurchases = toNumber(row.meta_purchases);
+  const rawMetaPurchaseValue = toNumber(row.meta_purchase_value);
+  const hasPurchaseRows = toInteger(row.meta_purchase_rows) > 0;
+  const hasPurchaseValueRows = toInteger(row.meta_purchase_value_rows) > 0;
+  const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0;
+  const cpc = clicks > 0 ? spend / clicks : null;
+  const cpm = impressions > 0 ? (spend / impressions) * 1000 : 0;
+  const metaPurchasesValue = hasPurchaseRows ? metaPurchases : null;
+  const metaPurchaseValue = hasPurchaseValueRows ? rawMetaPurchaseValue : null;
+  const metaCpa = metaPurchasesValue !== null && metaPurchasesValue > 0 ? spend / metaPurchasesValue : null;
+  const metaRoas = metaPurchaseValue !== null && spend > 0 ? metaPurchaseValue / spend : null;
+  const activeDays = toInteger(row.active_days);
+  const score = calculateHypothesisConfidence({
+    linkedCreatives: toInteger(row.linked_creatives_count),
+    spend,
+    clicks,
+    metaPurchases: metaPurchasesValue,
+    activeDays
+  });
+  const decision = decideHypothesis({
+    status: row.status,
+    testGoal: row.test_goal,
+    spend,
+    clicks,
+    ctr,
+    cpc,
+    metaPurchases: metaPurchasesValue,
+    metaCpa,
+    confidenceScore: score
+  });
+
+  return {
+    hypothesisId: row.hypothesis_id,
+    hypothesisNumber: row.hypothesis_number,
+    pain: row.pain,
+    angle: row.angle,
+    hook: row.hook,
+    proof: row.proof,
+    format: row.format,
+    visual: row.visual,
+    offer: row.offer,
+    cta: row.cta,
+    testGoal: row.test_goal,
+    parentHypothesisId: row.parent_hypothesis_id,
+    status: row.status,
+    linkedCreativesCount: toInteger(row.linked_creatives_count),
+    creativeIds: row.creative_ids ? row.creative_ids.split(",").filter(Boolean) : [],
+    spend,
+    impressions,
+    clicks,
+    ctr,
+    cpc,
+    cpm,
+    metaPurchases: metaPurchasesValue,
+    metaCpa,
+    metaPurchaseValue,
+    metaRoas,
+    activeDays,
+    decision,
+    confidenceScore: score,
+    reasons: explainHypothesisDecision(decision, {
+      clicks,
+      metaPurchases: metaPurchasesValue,
+      metaCpa,
+      confidenceScore: score,
+      testGoal: row.test_goal
+    })
+  };
+}
 
 async function getCreativePerformanceRows(env: Env, days: number): Promise<CreativePerformanceRow[]> {
   const rows = await env.ADS_AGENT_DB.prepare(
@@ -1402,6 +1856,109 @@ function compareWeakIdeaRows(a: CreativeIdeaRow, b: CreativeIdeaRow): number {
   }
 
   return a.averageCtr - b.averageCtr || (b.averageCpc ?? 0) - (a.averageCpc ?? 0) || a.clicks - b.clicks;
+}
+
+function compareHypothesisMatrixRows(a: HypothesisMatrixRow, b: HypothesisMatrixRow): number {
+  const decisionRank: Record<HypothesisDecision, number> = {
+    SCALE: 9,
+    WINNER: 8,
+    WINNER_CANDIDATE: 7,
+    PROMISING: 6,
+    WEAK_HOOK: 4,
+    WEAK_OFFER: 4,
+    NO_CONVERSION: 3,
+    KILL: 2,
+    INSUFFICIENT_DATA: 1
+  };
+  return (
+    decisionRank[b.decision] - decisionRank[a.decision] ||
+    b.confidenceScore - a.confidenceScore ||
+    compareNullableAscending(a.metaCpa, b.metaCpa) ||
+    b.clicks - a.clicks
+  );
+}
+
+function calculateHypothesisConfidence(input: {
+  linkedCreatives: number;
+  spend: number;
+  clicks: number;
+  metaPurchases: number | null;
+  activeDays: number;
+}): number {
+  let score = 0;
+  if (input.linkedCreatives > 0) score += 0.2;
+  if (input.activeDays > 0) score += 0.15;
+  if (input.clicks >= 10) score += 0.15;
+  if (input.clicks >= minClicksForCreativeSignal) score += 0.15;
+  if ((input.metaPurchases ?? 0) >= minPurchasesForCpaSignal) score += 0.25;
+  if (input.spend > 0) score += 0.1;
+  return Number(Math.min(score, 1).toFixed(2));
+}
+
+function decideHypothesis(input: {
+  status: HypothesisStatus;
+  testGoal: HypothesisTestGoal;
+  spend: number;
+  clicks: number;
+  ctr: number;
+  cpc: number | null;
+  metaPurchases: number | null;
+  metaCpa: number | null;
+  confidenceScore: number;
+}): HypothesisDecision {
+  if (input.status === "WINNER") {
+    return "WINNER";
+  }
+  if (input.status === "LOSER" || input.status === "ARCHIVED") {
+    return "KILL";
+  }
+  if (input.confidenceScore < 0.45) {
+    return "INSUFFICIENT_DATA";
+  }
+  if ((input.metaPurchases ?? 0) >= minPurchasesForCpaSignal && input.metaCpa !== null) {
+    if (input.metaCpa <= 6) {
+      return input.confidenceScore >= 0.75 ? "SCALE" : "WINNER_CANDIDATE";
+    }
+    if (input.metaCpa <= 10) {
+      return "PROMISING";
+    }
+    return input.testGoal === "OFFER" ? "WEAK_OFFER" : "NO_CONVERSION";
+  }
+  if (input.clicks >= minClicksForCreativeSignal && input.spend >= 10) {
+    if (input.ctr < 1) {
+      return input.testGoal === "HOOK" ? "WEAK_HOOK" : "NO_CONVERSION";
+    }
+    return "PROMISING";
+  }
+  return "INSUFFICIENT_DATA";
+}
+
+function explainHypothesisDecision(
+  decision: HypothesisDecision,
+  input: {
+    clicks: number;
+    metaPurchases: number | null;
+    metaCpa: number | null;
+    confidenceScore: number;
+    testGoal: HypothesisTestGoal;
+  }
+): string[] {
+  const reasons = [
+    `test_goal=${input.testGoal}`,
+    `confidence=${input.confidenceScore}`,
+    `Meta purchases=${formatNullable(input.metaPurchases)}`,
+    `Meta CPA=${formatNullable(input.metaCpa)}`
+  ];
+  if (decision === "INSUFFICIENT_DATA") {
+    reasons.push(`нужно больше данных: минимум ${minClicksForCreativeSignal} clicks или ${minPurchasesForCpaSignal} Meta purchase`);
+  }
+  if (decision === "WEAK_HOOK") {
+    reasons.push("CTR/click signal слабый для теста hook");
+  }
+  if (decision === "WEAK_OFFER") {
+    reasons.push("есть расход/клики, но offer не дает приемлемый Meta CPA");
+  }
+  return reasons;
 }
 
 function compareNullableAscending(a: number | null, b: number | null): number {
