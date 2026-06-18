@@ -18,6 +18,23 @@ Agents must not implement advertising logic, Meta Ads API calls, campaign launch
 
 The main NeiroKid project may only be used as a read-only product/analytics source when explicitly needed. It must not receive ads-agent code, Meta tokens, launcher scripts, campaign rules, or creative-intelligence state.
 
+## Git Remote Rule
+
+This project has its own GitHub repository:
+
+`https://github.com/nivkger49-svg/neirokid-ads-agent.git`
+
+Push Ads Agent code only to this repository, on the `main` branch unless the user explicitly asks for another branch.
+
+Before any push:
+
+- confirm the current git root is `/Users/mister/Documents/neirokid-ads-agent`;
+- confirm `origin` points to `https://github.com/nivkger49-svg/neirokid-ads-agent.git`;
+- run `npm run typecheck`;
+- run `git status`;
+- ensure `.dev.vars`, tokens, local media, and `launch.yaml` are not tracked;
+- do not push anything from `/Users/mister/Documents/New project`.
+
 1. Work only in:
 
    `/Users/mister/Documents/neirokid-ads-agent`
