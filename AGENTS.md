@@ -1,5 +1,23 @@
 # NeiroKid Ads Agent Rules
 
+Architecture reference:
+
+`/Users/mister/Documents/neirokid-ads-agent/docs/ADS_AGENT_ARCHITECTURE.md`
+
+Read the architecture reference before changing ads architecture, launch flow, reporting flow, cron behavior, creative registry, creative mapping, or Brain Layer logic.
+
+## Advertising Ownership Rule
+
+All work related to advertising, Meta Ads, creative testing, media buying, campaign launch, bid caps, ad reports, Telegram ad reports, creative intelligence, Brain Layer, and ad performance analysis belongs in this repository:
+
+`/Users/mister/Documents/neirokid-ads-agent`
+
+Agents must not implement advertising logic, Meta Ads API calls, campaign launch logic, ad analytics, creative registry, creative mapping, or media-buyer automation in the main NeiroKid project:
+
+`/Users/mister/Documents/New project`
+
+The main NeiroKid project may only be used as a read-only product/analytics source when explicitly needed. It must not receive ads-agent code, Meta tokens, launcher scripts, campaign rules, or creative-intelligence state.
+
 1. Work only in:
 
    `/Users/mister/Documents/neirokid-ads-agent`
@@ -12,7 +30,24 @@
 
    `DEPLOY APPROVED`
 
-4. Do not perform Meta mutations:
+4. Meta API safety:
+
+   Default mode is read-only. Do not perform Meta mutations unless the user gives an explicit approval command for that operation.
+
+   Allowed approval commands:
+
+   - `CREATIVE DRAFT CREATE APPROVED`
+     - may upload new videos;
+     - may create new campaign/adsets/ad creatives/ads;
+     - all created entities must start as `PAUSED`;
+     - must not edit existing campaigns/adsets/ads.
+
+   - `ACTIVE APPROVED` or a direct user command such as "включай"
+     - may activate only the campaign/adsets/ads created by the current approved launch;
+     - must not change budgets;
+     - must not touch unrelated existing entities.
+
+   Forbidden without explicit approval:
 
    - pause
    - create
@@ -20,7 +55,7 @@
    - delete
    - budget changes
 
-   Only read-only requests are allowed.
+   Budget changes are always forbidden unless the user explicitly approves the exact budget change.
 
 5. Do not print:
 

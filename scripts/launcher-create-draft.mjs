@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, extname, join, parse, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { buildPlanFromYaml, validateLaunchAccount, workerPost } from "./launch-preview.mjs";
@@ -17,6 +17,7 @@ const metaDefaults = {
   META_BILLING_EVENT: "IMPRESSIONS",
   META_CONVERSION_EVENT: "PURCHASE"
 };
+const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
 main().catch((error) => {
   console.error(safeErrorMessage(error));
@@ -71,7 +72,7 @@ async function main() {
 
   try {
     validateManagementEnv(env);
-    validateCreativeFiles(launch.creatives.filter((creative) => !resumeState.videos.has(creative.name)));
+    validateCreativeFiles(launch.creatives);
   } catch (error) {
     const message = safeErrorMessage(error);
     await logAction(workerUrl, apiKey, launchId, {
@@ -105,6 +106,7 @@ async function main() {
 
   const meta = createMetaClient(env, launch.accountId);
   const uploadedVideos = new Map(resumeState.videos);
+  const uploadedImages = new Map(resumeState.images);
   const createdAdsets = new Map(resumeState.adsets);
   const createdAdCreatives = new Map(resumeState.adCreatives);
   const createdAds = new Map(resumeState.ads);
@@ -113,21 +115,58 @@ async function main() {
 
   try {
     for (const creative of launch.creatives) {
-      if (uploadedVideos.has(creative.name)) {
-        continue;
+      if (isCarouselCreative(creative)) {
+        const carouselDir = resolve(creativesDir, creative.filename);
+        for (const slidePath of listCarouselSlides(carouselDir)) {
+          const slideKey = carouselSlideKey(creative.name, slidePath);
+          if (uploadedImages.has(slideKey)) {
+            continue;
+          }
+          const response = await meta.uploadImage(slidePath, slideKey);
+          uploadedImages.set(slideKey, response.hash);
+          await logAction(workerUrl, apiKey, launchId, {
+            actionType: "upload_image",
+            entityType: "carousel_image",
+            entityName: slideKey,
+            metaEntityId: response.hash,
+            status: "SUCCEEDED",
+            request: { filename: basename(slidePath), carousel: creative.name },
+            response
+          });
+        }
+      } else if (isImageCreative(creative)) {
+        if (uploadedImages.has(creative.name)) {
+          continue;
+        }
+        const imagePath = resolve(creativesDir, creative.filename);
+        const response = await meta.uploadImage(imagePath, creative.name);
+        uploadedImages.set(creative.name, response.hash);
+        await logAction(workerUrl, apiKey, launchId, {
+          actionType: "upload_image",
+          entityType: "image",
+          entityName: creative.name,
+          metaEntityId: response.hash,
+          status: "SUCCEEDED",
+          request: { filename: basename(imagePath) },
+          response
+        });
+      } else {
+        if (uploadedVideos.has(creative.name)) {
+          continue;
+        }
+        const videoPath = resolve(creativesDir, creative.filename);
+        const response = await meta.uploadVideo(videoPath, creative.name);
+        uploadedVideos.set(creative.name, response.id);
+        await logAction(workerUrl, apiKey, launchId, {
+          actionType: "upload_video",
+          entityType: "video",
+          entityName: creative.name,
+          metaEntityId: response.id,
+          status: "SUCCEEDED",
+          request: { filename: basename(videoPath) },
+          response
+        });
       }
-      const videoPath = resolve(creativesDir, creative.filename);
-      const response = await meta.uploadVideo(videoPath, creative.name);
-      uploadedVideos.set(creative.name, response.id);
-      await logAction(workerUrl, apiKey, launchId, {
-        actionType: "upload_video",
-        entityType: "video",
-        entityName: creative.name,
-        metaEntityId: response.id,
-        status: "SUCCEEDED",
-        request: { filename: basename(videoPath) },
-        response
-      });
     }
 
     if (!campaignId) {
@@ -174,13 +213,22 @@ async function main() {
 
     for (const ad of launch.preview.ads) {
       const videoId = uploadedVideos.get(ad.creativeName);
+      const imageHash = uploadedImages.get(ad.creativeName);
+      const carouselImageHashes = getCarouselImageHashes(launch, ad, uploadedImages);
       const adsetName = adsetNameForBidCap(launch, ad.bidCapUsd);
       const adsetId = createdAdsets.get(adsetName);
-      if (!videoId || !adsetId) {
-        throw new Error(`Missing video or adset state for ad: ${ad.name}`);
+      if ((!videoId && !imageHash && carouselImageHashes.length === 0) || !adsetId) {
+        throw new Error(`Missing media or adset state for ad: ${ad.name}`);
       }
 
       if (createdAds.has(ad.name)) {
+        await ensureCreativeRegistry({
+          workerUrl,
+          apiKey,
+          launchId,
+          launch,
+          ad
+        });
         await ensureCreativeMapping({
           workerUrl,
           apiKey,
@@ -189,7 +237,7 @@ async function main() {
           adId: createdAds.get(ad.name),
           adsetId,
           campaignId,
-          videoId,
+          videoId: videoId ?? null,
           createdMappings
         });
         continue;
@@ -198,7 +246,23 @@ async function main() {
       const adCreativeName = `${ad.name} | creative`;
       let creativeId = createdAdCreatives.get(adCreativeName);
       if (!creativeId) {
-        const creative = await meta.createAdCreative({
+        const creative = carouselImageHashes.length > 0 ? await meta.createCarouselAdCreative({
+          name: adCreativeName,
+          imageHashes: carouselImageHashes,
+          primaryText: ad.primaryText || launch.primaryText,
+          headline: ad.headline || launch.headline,
+          description: ad.description,
+          cta: launch.cta,
+          destinationUrl: ad.url
+        }) : imageHash ? await meta.createImageAdCreative({
+          name: adCreativeName,
+          imageHash,
+          primaryText: ad.primaryText || launch.primaryText,
+          headline: ad.headline || launch.headline,
+          description: ad.description,
+          cta: launch.cta,
+          destinationUrl: ad.url
+        }) : await meta.createAdCreative({
           name: adCreativeName,
           videoId,
           primaryText: ad.primaryText || launch.primaryText,
@@ -214,7 +278,7 @@ async function main() {
           entityName: adCreativeName,
           metaEntityId: creative.id,
           status: "SUCCEEDED",
-          request: { name: adCreativeName, videoId, status: "PAUSED" },
+          request: { name: adCreativeName, videoId, imageHash, carouselCards: carouselImageHashes.length, status: "PAUSED" },
           response: creative
         });
       }
@@ -234,6 +298,13 @@ async function main() {
         request: { name: ad.name, adsetId, creativeId, status: "PAUSED" },
         response: createdAd
       });
+      await ensureCreativeRegistry({
+        workerUrl,
+        apiKey,
+        launchId,
+        launch,
+        ad
+      });
       await ensureCreativeMapping({
         workerUrl,
         apiKey,
@@ -242,8 +313,14 @@ async function main() {
         adId: createdAd.id,
         adsetId,
         campaignId,
-        videoId,
+        videoId: videoId ?? null,
         createdMappings
+      });
+      await ensureCreativeHypothesisSync({
+        workerUrl,
+        apiKey,
+        launchId,
+        creativeId: ad.creativeName
       });
     }
 
@@ -305,6 +382,26 @@ function createMetaClient(env, launchAccountId) {
       });
     },
 
+    async uploadImage(imagePath, name) {
+      const fileSize = statSync(imagePath).size;
+      logSafeMetaRequest(`${graphBase}/${adAccountId}/adimages`, {
+        source: basename(imagePath),
+        name,
+        file_size: String(fileSize)
+      }, "upload_image");
+      const bytes = readFileSync(imagePath);
+      const form = new FormData();
+      form.set("source", new Blob([bytes], { type: mimeTypeForImage(imagePath) }), basename(imagePath));
+      const payload = await metaFetch(`${graphBase}/${adAccountId}/adimages`, token, form, {
+        stepName: "upload_image"
+      });
+      const image = payload.images?.[basename(imagePath)] ?? Object.values(payload.images ?? {})[0];
+      if (!image?.hash) {
+        throw new Error(`Missing image hash from Meta upload response for ${basename(imagePath)}`);
+      }
+      return { hash: image.hash, url: image.url ?? null };
+    },
+
     createCampaign(name) {
       return metaPostForm(`${graphBase}/${adAccountId}/campaigns`, token, buildCampaignPayload(name, metaConfig), {
         stepName: "create_campaign"
@@ -352,6 +449,60 @@ function createMetaClient(env, launchAccountId) {
         })
       }, {
         stepName: "create_ad_creative"
+      });
+    },
+
+    createImageAdCreative(input) {
+      return metaPostForm(`${graphBase}/${adAccountId}/adcreatives`, token, {
+        name: input.name,
+        object_story_spec: JSON.stringify({
+          page_id: pageId,
+          link_data: {
+            image_hash: input.imageHash,
+            link: input.destinationUrl,
+            message: input.primaryText,
+            name: input.headline,
+            description: input.description,
+            call_to_action: {
+              type: input.cta,
+              value: {
+                link: input.destinationUrl
+              }
+            }
+          }
+        })
+      }, {
+        stepName: "create_image_ad_creative"
+      });
+    },
+
+    createCarouselAdCreative(input) {
+      return metaPostForm(`${graphBase}/${adAccountId}/adcreatives`, token, {
+        name: input.name,
+        object_story_spec: JSON.stringify({
+          page_id: pageId,
+          link_data: {
+            link: input.destinationUrl,
+            message: input.primaryText,
+            name: input.headline,
+            description: input.description,
+            multi_share_optimized: true,
+            child_attachments: input.imageHashes.map((imageHash, index) => ({
+              link: input.destinationUrl,
+              image_hash: imageHash,
+              name: index === 0 ? input.headline : `${input.headline} ${index + 1}`,
+              description: input.description
+            })),
+            call_to_action: {
+              type: input.cta,
+              value: {
+                link: input.destinationUrl
+              }
+            }
+          }
+        })
+      }, {
+        stepName: "create_carousel_ad_creative"
       });
     },
 
@@ -492,9 +643,67 @@ function mimeTypeForVideo(filePath) {
   return "application/octet-stream";
 }
 
+function mimeTypeForImage(filePath) {
+  const extension = extname(filePath).toLowerCase();
+  if (extension === ".png") {
+    return "image/png";
+  }
+  if (extension === ".webp") {
+    return "image/webp";
+  }
+  return "image/jpeg";
+}
+
+function isImageFile(filePath) {
+  return imageExtensions.has(extname(filePath).toLowerCase());
+}
+
+function isCarouselCreative(creative) {
+  if (creative.type === "carousel") {
+    return true;
+  }
+  const resolved = resolve(creativesDir, creative.filename);
+  return existsSync(resolved) && statSync(resolved).isDirectory();
+}
+
+function isImageCreative(creative) {
+  return creative.type === "image" || (!creative.type && isImageFile(creative.filename));
+}
+
+function isVideoCreative(creative) {
+  return !isCarouselCreative(creative) && !isImageCreative(creative);
+}
+
+function listCarouselSlides(dir) {
+  return readdirSync(dir)
+    .filter((file) => imageExtensions.has(extname(file).toLowerCase()))
+    .sort()
+    .map((file) => resolve(dir, file));
+}
+
+function carouselSlideKey(creativeName, slidePath) {
+  return `${creativeName}/${basename(slidePath)}`;
+}
+
+function getCarouselImageHashes(launch, ad, uploadedImages) {
+  const creative = launch.creatives.find((item) => item.name === ad.creativeName);
+  if (!creative || !isCarouselCreative(creative)) {
+    return [];
+  }
+  return listCarouselSlides(resolve(creativesDir, creative.filename)).map((slidePath) => {
+    const key = carouselSlideKey(creative.name, slidePath);
+    const hash = uploadedImages.get(key);
+    if (!hash) {
+      throw new Error(`Missing uploaded carousel image hash for ${key}`);
+    }
+    return hash;
+  });
+}
+
 function buildResumeState(launch) {
   const state = {
     videos: new Map(),
+    images: new Map(),
     campaignId: launch.metaCampaignId || null,
     adsets: new Map(),
     adCreatives: new Map(),
@@ -513,6 +722,9 @@ function buildResumeState(launch) {
     }
     if (action.actionType === "upload_video" && action.entityType === "video") {
       state.videos.set(action.entityName, action.metaEntityId);
+    }
+    if (action.actionType === "upload_image" && (action.entityType === "image" || action.entityType === "carousel_image")) {
+      state.images.set(action.entityName, action.metaEntityId);
     }
     if (action.actionType === "create_campaign" && action.entityType === "campaign") {
       state.campaignId = action.metaEntityId;
@@ -535,14 +747,30 @@ function buildResumeState(launch) {
 }
 
 function buildResumePlan(launch, state) {
-  const videoNames = launch.creatives.map((creative) => creative.name);
+  const imageNames = launch.creatives
+    .filter((creative) => isImageCreative(creative))
+    .map((creative) => creative.name);
+  const carouselImageKeys = launch.creatives
+    .filter((creative) => isCarouselCreative(creative))
+    .flatMap((creative) =>
+      listCarouselSlides(resolve(creativesDir, creative.filename)).map((slidePath) =>
+        carouselSlideKey(creative.name, slidePath)
+      )
+    );
+  const actualVideoNames = launch.creatives
+    .filter((creative) => isVideoCreative(creative))
+    .map((creative) => creative.name);
   const adsetNames = launch.preview.adsets.map((adset) => adset.name);
   const adNames = launch.preview.ads.map((ad) => ad.name);
   return {
     launchId: launch.id,
     status: launch.status,
-    existingUploadedVideos: videoNames.filter((name) => state.videos.has(name)),
-    videosToUpload: videoNames.filter((name) => !state.videos.has(name)),
+    existingUploadedVideos: actualVideoNames.filter((name) => state.videos.has(name)),
+    videosToUpload: actualVideoNames.filter((name) => !state.videos.has(name)),
+    existingUploadedImages: imageNames.filter((name) => state.images.has(name)),
+    imagesToUpload: imageNames.filter((name) => !state.images.has(name)),
+    existingUploadedCarouselImages: carouselImageKeys.filter((name) => state.images.has(name)),
+    carouselImagesToUpload: carouselImageKeys.filter((name) => !state.images.has(name)),
     campaignToCreate: state.campaignId ? "no" : "yes",
     existingCampaignId: state.campaignId,
     adsetsToCreate: adsetNames.filter((name) => !state.adsets.has(name)),
@@ -563,6 +791,10 @@ function printResumePlan(plan) {
   console.log(`- status: ${plan.status}`);
   console.log(`- existing uploaded videos: ${plan.existingUploadedVideos.length}`);
   console.log(`- videos to upload: ${plan.videosToUpload.length}`);
+  console.log(`- existing uploaded images: ${plan.existingUploadedImages.length}`);
+  console.log(`- images to upload: ${plan.imagesToUpload.length}`);
+  console.log(`- existing uploaded carousel images: ${plan.existingUploadedCarouselImages.length}`);
+  console.log(`- carousel images to upload: ${plan.carouselImagesToUpload.length}`);
   console.log(`- campaign to create: ${plan.campaignToCreate}`);
   console.log(`- adsets to create: ${plan.adsetsToCreate.length}`);
   console.log(`- ads to create: ${plan.adsToCreate.length}`);
@@ -584,7 +816,7 @@ async function ensureCreativeMapping(input) {
     campaignId: input.campaignId,
     adsetId: input.adsetId,
     adId: input.adId,
-    metaVideoId: input.videoId
+    ...(input.videoId ? { metaVideoId: input.videoId } : {})
   };
   const response = await workerPost(input.workerUrl, input.apiKey, "/creative/map-meta", request);
   input.createdMappings.add(input.ad.name);
@@ -597,6 +829,184 @@ async function ensureCreativeMapping(input) {
     request,
     response
   });
+}
+
+async function ensureCreativeRegistry(input) {
+  const creativeId = input.ad.creativeName;
+  if (await creativeExists(input.workerUrl, input.apiKey, creativeId)) {
+    return;
+  }
+
+  const creative = input.launch.creatives.find((item) => item.name === creativeId);
+  if (!creative) {
+    throw new Error(`Missing launch creative for registry: ${creativeId}`);
+  }
+
+  const payload = buildRegistryPayloadFromLocalCreative(creative);
+  const response = await workerPost(input.workerUrl, input.apiKey, "/creative/register", payload);
+  await logAction(input.workerUrl, input.apiKey, input.launchId, {
+    actionType: "register_creative",
+    entityType: "creative_registry",
+    entityName: creativeId,
+    metaEntityId: response.creative?.creativeId ?? creativeId,
+    status: "SUCCEEDED",
+    request: payload,
+    response
+  });
+}
+
+async function creativeExists(workerUrl, apiKey, creativeId) {
+  const response = await fetch(`${workerUrl}/creative/${encodeURIComponent(creativeId)}`, {
+    headers: { "x-api-key": apiKey }
+  });
+  if (response.status === 404) {
+    return false;
+  }
+  const payload = await readJsonResponse(response, "Worker API");
+  if (!response.ok) {
+    throw new Error(payload.error || `Worker API failed: ${response.status}`);
+  }
+  return Boolean(payload.creative);
+}
+
+function buildRegistryPayloadFromLocalCreative(creative) {
+  const creativePath = resolve(creativesDir, creative.filename);
+  const analysis = readOptionalJson(join(creativePath, "analysis.json"));
+  const selection = readOptionalJson(join(creativePath, "slide_selection.json"));
+  const notes = [
+    selection?.sourceDir ? `Source carousel: ${selection.sourceDir}` : null,
+    selection?.selectedSlides ? `Selected slides: ${selection.selectedSlides.length}` : null,
+    analysis?.candidate_score ? `Instagram candidate score: ${analysis.candidate_score}` : null
+  ].filter(Boolean).join("\n");
+
+  return {
+    creativeId: creative.name,
+    title: analysis?.hook ?? selection?.analysis?.hook ?? creative.name,
+    hook: analysis?.hook ?? selection?.analysis?.hook ?? creative.name,
+    pain: analysis?.pain ?? selection?.analysis?.pain ?? "carousel candidate",
+    angle: analysis?.offer_angle ?? selection?.analysis?.offerAngle ?? "Instagram carousel adaptation",
+    format: "carousel",
+    offer: analysis?.offer_angle ?? selection?.analysis?.offerAngle ?? "NeiroKid",
+    cta: analysis?.CTA ?? selection?.analysis?.cta ?? "LEARN_MORE",
+    language: "UA",
+    notes,
+    status: "TESTING",
+    sourceFile: creative.filename,
+    textPain: analysis?.pain ?? selection?.analysis?.pain,
+    textHook: analysis?.hook ?? selection?.analysis?.hook,
+    visualPain: analysis?.pain ?? selection?.analysis?.pain,
+    visualHook: analysis?.visual_hook ?? selection?.analysis?.visualHook ?? analysis?.hook,
+    visualConcept: analysis?.visual_concept ?? selection?.analysis?.visualConcept,
+    visualPriority: true,
+    conflict: false,
+    finalPain: analysis?.pain ?? selection?.analysis?.pain,
+    finalHook: analysis?.visual_hook ?? selection?.analysis?.visualHook ?? analysis?.hook,
+    imagePath: creative.filename,
+    thumbnailPath: selection?.selectedSlides?.[0]?.outputFile ? `${creative.filename}/${selection.selectedSlides[0].outputFile}` : undefined
+  };
+}
+
+function readOptionalJson(path) {
+  if (!existsSync(path)) {
+    return null;
+  }
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+async function ensureCreativeHypothesisSync(input) {
+  const creativeResponse = await workerGet(
+    input.workerUrl,
+    input.apiKey,
+    `/creative/${encodeURIComponent(input.creativeId)}`
+  );
+  const creative = creativeResponse.creative;
+  if (!creative) {
+    throw new Error(`Creative not found for hypothesis sync: ${input.creativeId}`);
+  }
+
+  const hypothesesResponse = await workerGet(input.workerUrl, input.apiKey, "/hypotheses?limit=200");
+  const hypotheses = Array.isArray(hypothesesResponse.rows) ? hypothesesResponse.rows : [];
+  const matched = findHypothesisMatch(hypotheses, creative);
+  const hypothesis = matched ?? (await workerPost(input.workerUrl, input.apiKey, "/hypotheses/register", {
+    pain: creative.finalPain ?? creative.pain,
+    angle: creative.angle,
+    hook: creative.finalHook ?? creative.hook,
+    proof: inferProof(creative),
+    format: creative.format,
+    visual: inferVisual(creative),
+    offer: creative.offer,
+    cta: creative.cta,
+    testGoal: "HOOK",
+    status: "TESTING",
+    notes: `Auto-created from launcher for creative ${creative.creativeId}.`
+  }).then((response) => response.hypothesis));
+
+  const linked = await workerPost(
+    input.workerUrl,
+    input.apiKey,
+    `/hypotheses/${encodeURIComponent(hypothesis.id)}/link-creative`,
+    { creativeId: creative.creativeId }
+  );
+
+  await logAction(input.workerUrl, input.apiKey, input.launchId, {
+    actionType: matched ? "link_hypothesis" : "create_hypothesis",
+    entityType: "hypothesis",
+    entityName: creative.creativeId,
+    metaEntityId: hypothesis.id,
+    status: "SUCCEEDED",
+    request: {
+      creativeId: creative.creativeId,
+      hypothesisId: hypothesis.id,
+      matchedExisting: Boolean(matched)
+    },
+    response: {
+      hypothesisNumber: hypothesis.hypothesisNumber,
+      mappingId: linked.mapping?.id ?? null
+    }
+  });
+}
+
+function findHypothesisMatch(hypotheses, creative) {
+  const key = hypothesisKey({
+    pain: creative.finalPain ?? creative.pain,
+    angle: creative.angle,
+    hook: creative.finalHook ?? creative.hook
+  });
+  return hypotheses.find((hypothesis) => hypothesisKey(hypothesis) === key) ?? null;
+}
+
+function hypothesisKey(value) {
+  return [value.pain, value.angle, value.hook]
+    .map((part) => String(part ?? "").trim().toLowerCase())
+    .join("|");
+}
+
+function inferProof(creative) {
+  const text = `${creative.notes ?? ""}\n${creative.title ?? ""}\n${creative.hook ?? ""}`.toLowerCase();
+  if (/нейропсих|мозок|нервов|сенсор/.test(text)) {
+    return "пояснення через нервову систему";
+  }
+  if (/тижд|місяц|день|10 хв|7 хв|результат/.test(text)) {
+    return "історія до/після з часовим маркером";
+  }
+  if (/картк|емоці/.test(text)) {
+    return "демонстрація інструменту";
+  }
+  return "creative concept proof not structured yet";
+}
+
+function inferVisual(creative) {
+  if (creative.visualConcept) {
+    return creative.visualConcept;
+  }
+  const format = String(creative.format ?? "").toLowerCase();
+  if (format.includes("ugc")) {
+    return "local video creative / ugc";
+  }
+  if (format.includes("static")) {
+    return "static creative";
+  }
+  return "local video creative";
 }
 
 function adsetNameForBidCap(launch, bidCapUsd) {
@@ -731,6 +1141,22 @@ function validateCreativeFiles(creatives) {
     }
     if (!existsSync(resolved)) {
       throw new Error(`Creative file not found before Meta calls: ${creative.filename}`);
+    }
+    if (isCarouselCreative(creative)) {
+      if (!statSync(resolved).isDirectory()) {
+        throw new Error(`Carousel creative must be a directory inside creatives/: ${creative.filename}`);
+      }
+      const slides = listCarouselSlides(resolved);
+      if (slides.length < 2) {
+        throw new Error(`Carousel creative must contain at least 2 image slides: ${creative.filename}`);
+      }
+      if (slides.length > 10) {
+        throw new Error(`Carousel creative cannot contain more than 10 slides: ${creative.filename}`);
+      }
+      continue;
+    }
+    if (statSync(resolved).isDirectory()) {
+      throw new Error(`Non-carousel creative must be a file: ${creative.filename}`);
     }
   }
 }

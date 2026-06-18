@@ -164,6 +164,7 @@ export function buildLaunchPreview(
         name: `${creative.name} | bidcap ${formatBidCap(bidCap)}`,
         creativeName: creative.name,
         filename: creative.filename,
+        creativeType: creative.type ?? "video",
         variantKey: primaryVariant.key,
         angle: primaryVariant.angle,
         headline: primaryVariant.headline,
@@ -197,8 +198,9 @@ export function buildLaunchPreview(
     ads,
     warnings: [
       "Только Meta-side draft creation. Все сущности должны оставаться PAUSED.",
-      "Существующие campaigns, adsets, ads, budgets, pixels, events и billing settings менять нельзя.",
-      "Copy variants не размножают ads в v1. Для ad creative используется первый приоритетный copy variant; остальные остаются сохраненными для будущих copy tests."
+    "Существующие campaigns, adsets, ads, budgets, pixels, events и billing settings менять нельзя.",
+      "Copy variants не размножают ads в v1. Для ad creative используется первый приоритетный copy variant; остальные остаются сохраненными для будущих copy tests.",
+      "Carousel creatives считаются как один ad на папку с JPG/PNG/WEBP-слайдами."
     ],
     safety: {
       status: "SAFE_PAUSED_DRAFT",
@@ -261,9 +263,20 @@ function readCreatives(value: unknown): CreativeLaunchRequest["creatives"] {
     const creative = item as Record<string, unknown>;
     return {
       name: readString(creative.name, `creatives[${index}].name`),
-      filename: readString(creative.filename, `creatives[${index}].filename`)
+      filename: readString(creative.filename, `creatives[${index}].filename`),
+      type: readCreativeType(creative.type, `creatives[${index}].type`)
     };
   });
+}
+
+function readCreativeType(value: unknown, field: string): CreativeLaunchRequest["creatives"][number]["type"] {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (value !== "video" && value !== "image" && value !== "carousel") {
+    throw new ValidationError(`${field} must be one of: video, image, carousel.`);
+  }
+  return value;
 }
 
 function readVariants(value: unknown): CreativeLaunchRequest["variants"] {

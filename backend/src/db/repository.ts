@@ -483,8 +483,10 @@ export async function upsertCreativeRegistry(
   await env.ADS_AGENT_DB.prepare(
     `INSERT INTO creative_registry (
        creative_id, created_at, updated_at, title, hook, pain, angle, format,
-       offer, cta, language, notes, status, source_file, meta_video_id
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       offer, cta, language, notes, status, source_file, meta_video_id,
+       text_pain, text_hook, visual_pain, visual_hook, visual_concept,
+       visual_priority, conflict, final_pain, final_hook, image_path, thumbnail_path
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(creative_id) DO UPDATE SET
        updated_at = excluded.updated_at,
        title = excluded.title,
@@ -498,7 +500,18 @@ export async function upsertCreativeRegistry(
        notes = excluded.notes,
        status = excluded.status,
        source_file = excluded.source_file,
-       meta_video_id = excluded.meta_video_id`
+       meta_video_id = excluded.meta_video_id,
+       text_pain = COALESCE(excluded.text_pain, text_pain),
+       text_hook = COALESCE(excluded.text_hook, text_hook),
+       visual_pain = COALESCE(excluded.visual_pain, visual_pain),
+       visual_hook = COALESCE(excluded.visual_hook, visual_hook),
+       visual_concept = COALESCE(excluded.visual_concept, visual_concept),
+       visual_priority = COALESCE(excluded.visual_priority, visual_priority),
+       conflict = COALESCE(excluded.conflict, conflict),
+       final_pain = COALESCE(excluded.final_pain, final_pain),
+       final_hook = COALESCE(excluded.final_hook, final_hook),
+       image_path = COALESCE(excluded.image_path, image_path),
+       thumbnail_path = COALESCE(excluded.thumbnail_path, thumbnail_path)`
   )
     .bind(
       input.creativeId,
@@ -515,13 +528,26 @@ export async function upsertCreativeRegistry(
       input.notes ?? null,
       status,
       input.sourceFile ?? null,
-      input.metaVideoId ?? null
+      input.metaVideoId ?? null,
+      input.textPain ?? null,
+      input.textHook ?? null,
+      input.visualPain ?? null,
+      input.visualHook ?? null,
+      input.visualConcept ?? null,
+      input.visualPriority === undefined ? null : input.visualPriority ? 1 : 0,
+      input.conflict === undefined ? null : input.conflict ? 1 : 0,
+      input.finalPain ?? null,
+      input.finalHook ?? null,
+      input.imagePath ?? null,
+      input.thumbnailPath ?? null
     )
     .run();
 
   const row = await env.ADS_AGENT_DB.prepare(
     `SELECT creative_id, created_at, updated_at, title, hook, pain, angle, format,
-            offer, cta, language, notes, status, source_file, meta_video_id
+            offer, cta, language, notes, status, source_file, meta_video_id,
+            text_pain, text_hook, visual_pain, visual_hook, visual_concept,
+            visual_priority, conflict, final_pain, final_hook, image_path, thumbnail_path
      FROM creative_registry
      WHERE creative_id = ?`
   )
@@ -540,7 +566,9 @@ export async function getCreativeRegistry(
 ): Promise<CreativeRegistryRecord | null> {
   const row = await env.ADS_AGENT_DB.prepare(
     `SELECT creative_id, created_at, updated_at, title, hook, pain, angle, format,
-            offer, cta, language, notes, status, source_file, meta_video_id
+            offer, cta, language, notes, status, source_file, meta_video_id,
+            text_pain, text_hook, visual_pain, visual_hook, visual_concept,
+            visual_priority, conflict, final_pain, final_hook, image_path, thumbnail_path
      FROM creative_registry
      WHERE creative_id = ?`
   )
@@ -653,7 +681,9 @@ export async function getCreativeHypothesis(
   }
   const linked = await env.ADS_AGENT_DB.prepare(
     `SELECT cr.creative_id, cr.created_at, cr.updated_at, cr.title, cr.hook, cr.pain, cr.angle,
-            cr.format, cr.offer, cr.cta, cr.language, cr.notes, cr.status, cr.source_file, cr.meta_video_id
+            cr.format, cr.offer, cr.cta, cr.language, cr.notes, cr.status, cr.source_file, cr.meta_video_id,
+            cr.text_pain, cr.text_hook, cr.visual_pain, cr.visual_hook, cr.visual_concept,
+            cr.visual_priority, cr.conflict, cr.final_pain, cr.final_hook, cr.image_path, cr.thumbnail_path
      FROM creative_hypothesis_mapping chm
      INNER JOIN creative_registry cr
        ON cr.creative_id = chm.creative_id
@@ -1016,6 +1046,17 @@ interface CreativeRegistryRow {
   status: CreativeStatus;
   source_file: string | null;
   meta_video_id: string | null;
+  text_pain: string | null;
+  text_hook: string | null;
+  visual_pain: string | null;
+  visual_hook: string | null;
+  visual_concept: string | null;
+  visual_priority: number | null;
+  conflict: number | null;
+  final_pain: string | null;
+  final_hook: string | null;
+  image_path: string | null;
+  thumbnail_path: string | null;
 }
 
 interface CreativeMetaMappingRow {
@@ -1062,6 +1103,15 @@ interface CreativePerformanceSqlRow {
   angle: string | null;
   format: string | null;
   offer: string | null;
+  text_pain: string | null;
+  text_hook: string | null;
+  visual_pain: string | null;
+  visual_hook: string | null;
+  visual_concept: string | null;
+  visual_priority: number | null;
+  conflict: number | null;
+  final_pain: string | null;
+  final_hook: string | null;
   spend: number;
   impressions: number;
   clicks: number;
@@ -1172,7 +1222,18 @@ function normalizeCreativeRegistry(row: CreativeRegistryRow): CreativeRegistryRe
     notes: row.notes,
     status: row.status,
     sourceFile: row.source_file,
-    metaVideoId: row.meta_video_id
+    metaVideoId: row.meta_video_id,
+    textPain: row.text_pain,
+    textHook: row.text_hook,
+    visualPain: row.visual_pain,
+    visualHook: row.visual_hook,
+    visualConcept: row.visual_concept,
+    visualPriority: Boolean(row.visual_priority),
+    conflict: Boolean(row.conflict),
+    finalPain: row.final_pain,
+    finalHook: row.final_hook,
+    imagePath: row.image_path,
+    thumbnailPath: row.thumbnail_path
   };
 }
 
@@ -1470,11 +1531,20 @@ async function getCreativePerformanceRows(env: Env, days: number): Promise<Creat
        SELECT
          cr.creative_id,
          cr.title,
-         cr.hook,
-         cr.pain,
+         COALESCE(cr.final_hook, cr.hook) AS hook,
+         COALESCE(cr.final_pain, cr.pain) AS pain,
          cr.angle,
          cr.format,
          cr.offer,
+         cr.text_pain,
+         cr.text_hook,
+         cr.visual_pain,
+         cr.visual_hook,
+         cr.visual_concept,
+         cr.visual_priority,
+         cr.conflict,
+         cr.final_pain,
+         cr.final_hook,
          m.report_date,
          MAX(m.spend) AS spend,
          MAX(m.impressions) AS impressions,
@@ -1497,7 +1567,9 @@ async function getCreativePerformanceRows(env: Env, days: number): Promise<Creat
         AND lr.report_date = m.report_date
         AND lr.account_id = COALESCE(m.account_id, '')
        GROUP BY
-         cr.creative_id, cr.title, cr.hook, cr.pain, cr.angle, cr.format, cr.offer,
+         cr.creative_id, cr.title, COALESCE(cr.final_hook, cr.hook), COALESCE(cr.final_pain, cr.pain),
+         cr.angle, cr.format, cr.offer, cr.text_pain, cr.text_hook, cr.visual_pain, cr.visual_hook,
+         cr.visual_concept, cr.visual_priority, cr.conflict, cr.final_pain, cr.final_hook,
          m.report_date, m.id
      ),
      aggregated AS (
@@ -1509,6 +1581,15 @@ async function getCreativePerformanceRows(env: Env, days: number): Promise<Creat
          angle,
          format,
          offer,
+         text_pain,
+         text_hook,
+         visual_pain,
+         visual_hook,
+         visual_concept,
+         visual_priority,
+         conflict,
+         final_pain,
+         final_hook,
          SUM(spend) AS spend,
          SUM(impressions) AS impressions,
          SUM(clicks) AS clicks,
@@ -1518,10 +1599,14 @@ async function getCreativePerformanceRows(env: Env, days: number): Promise<Creat
          SUM(meta_purchase_value_rows) AS meta_purchase_value_rows,
          COUNT(DISTINCT report_date) AS active_days
        FROM mapped_metrics
-       GROUP BY creative_id, title, hook, pain, angle, format, offer
+       GROUP BY creative_id, title, hook, pain, angle, format, offer,
+         text_pain, text_hook, visual_pain, visual_hook, visual_concept,
+         visual_priority, conflict, final_pain, final_hook
      )
      SELECT
        creative_id, title, hook, pain, angle, format, offer,
+       text_pain, text_hook, visual_pain, visual_hook, visual_concept,
+       visual_priority, conflict, final_pain, final_hook,
        spend, impressions, clicks,
        meta_purchases, meta_purchase_value, meta_purchase_rows, meta_purchase_value_rows,
        active_days
@@ -1561,6 +1646,15 @@ function normalizeCreativePerformanceRow(row: CreativePerformanceSqlRow): Creati
     angle: row.angle,
     format: row.format,
     offer: row.offer,
+    textPain: row.text_pain,
+    textHook: row.text_hook,
+    visualPain: row.visual_pain,
+    visualHook: row.visual_hook,
+    visualConcept: row.visual_concept,
+    visualPriority: Boolean(row.visual_priority),
+    conflict: Boolean(row.conflict),
+    finalPain: row.final_pain,
+    finalHook: row.final_hook,
     spend,
     impressions,
     clicks,

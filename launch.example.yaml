@@ -23,4 +23,10 @@ videos:
   - video2.mp4
   - video3.mp4
 
+# Optional: each listed folder becomes one carousel ad.
+# Folder must live inside creatives/ and contain 2-10 image slides.
+# carousels:
+#   - carousel-evening-overload
+#   - carousel-body-first
+
 cta: LEARN_MORE

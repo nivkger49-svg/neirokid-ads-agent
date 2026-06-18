@@ -542,7 +542,18 @@ function parseCreativeRegistryInput(value: unknown): CreativeRegistryInput | { e
     notes: readOptionalString(body.notes),
     status: status as CreativeStatus | undefined,
     sourceFile: readOptionalString(body.sourceFile),
-    metaVideoId: readOptionalString(body.metaVideoId)
+    metaVideoId: readOptionalString(body.metaVideoId),
+    textPain: readOptionalString(body.textPain),
+    textHook: readOptionalString(body.textHook),
+    visualPain: readOptionalString(body.visualPain),
+    visualHook: readOptionalString(body.visualHook),
+    visualConcept: readOptionalString(body.visualConcept),
+    visualPriority: readOptionalBoolean(body.visualPriority),
+    conflict: readOptionalBoolean(body.conflict),
+    finalPain: readOptionalString(body.finalPain),
+    finalHook: readOptionalString(body.finalHook),
+    imagePath: readOptionalString(body.imagePath),
+    thumbnailPath: readOptionalString(body.thumbnailPath)
   };
 }
 
@@ -659,6 +670,25 @@ function parseDaysLimit(
 
 function readOptionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function readOptionalBoolean(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return value === 1 ? true : value === 0 ? false : undefined;
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") {
+      return true;
+    }
+    if (normalized === "false" || normalized === "0") {
+      return false;
+    }
+  }
+  return undefined;
 }
 
 function isCreativeLaunchStatus(value: unknown): value is CreativeLaunchStatus {

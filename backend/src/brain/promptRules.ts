@@ -163,7 +163,7 @@ export function buildCampaignPreflightChecklist(
       id: "copy_variant_scope",
       label: "Copy-варианты не умножают ads",
       status: preview.adsToCreate === plan.creatives.length * plan.bidCapsUsd.length ? "pass" : "warn",
-      detail: `Ожидаемое число ads = videos * bid caps = ${plan.creatives.length} * ${plan.bidCapsUsd.length}.`
+      detail: `Ожидаемое число ads = creatives * bid caps = ${plan.creatives.length} * ${plan.bidCapsUsd.length}. Carousel folder считается одним creative.`
     },
     {
       id: "canonical_destination",

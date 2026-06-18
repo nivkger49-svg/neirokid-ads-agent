@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { extname, join, parse, resolve } from "node:path";
 
@@ -8,6 +8,7 @@ const creativesDir = join(rootDir, "creatives");
 const devVarsPath = join(rootDir, ".dev.vars");
 const wranglerPath = join(rootDir, "wrangler.toml");
 const opsPath = join(rootDir, "ops.json");
+const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
 if (resolve(process.argv[1] || "") === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
@@ -35,10 +36,32 @@ async function main() {
 
 export function buildPlanFromYaml(configPath) {
   const config = parseSimpleYaml(resolve(rootDir, configPath));
-  const videos = requireArray(config.videos, "videos");
+  const videos = readOptionalArray(config.videos);
+  const carousels = readOptionalArray(config.carousels);
+  if (videos.length === 0 && carousels.length === 0) {
+    throw new Error("launch config must include videos or carousels.");
+  }
   if (config.status && String(config.status).toUpperCase() !== "PAUSED") {
     throw new Error("status must be PAUSED. ACTIVE launches are forbidden.");
   }
+  const creatives = [
+    ...videos.map((filename) => {
+      const value = readString(filename, "videos[]");
+      return {
+        name: parse(value).name,
+        filename: value,
+        type: isImageFile(value) ? "image" : "video"
+      };
+    }),
+    ...carousels.map((filename) => {
+      const value = readString(filename, "carousels[]");
+      return {
+        name: parse(value).name,
+        filename: value,
+        type: "carousel"
+      };
+    })
+  ];
   return {
     account: readString(config.account || "test", "account"),
     campaignName: readString(config.campaignName, "campaignName"),
@@ -47,13 +70,7 @@ export function buildPlanFromYaml(configPath) {
     bidCapsUsd: requireArray(config.bidCapsUsd, "bidCapsUsd").map((value, index) =>
       readNumber(value, `bidCapsUsd[${index}]`)
     ),
-    creatives: videos.map((filename) => {
-      const value = readString(filename, "videos[]");
-      return {
-        name: parse(value).name,
-        filename: value
-      };
-    }),
+    creatives,
     primaryText: readString(config.primaryText, "primaryText"),
     headline: readString(config.headline, "headline"),
     cta: readString(config.cta || "LEARN_MORE", "cta"),
@@ -69,6 +86,22 @@ export function validateCreativeFiles(creatives) {
     }
     if (!existsSync(resolved)) {
       throw new Error(`Creative file not found: ${creative.filename}`);
+    }
+    if (creative.type === "carousel") {
+      if (!statSync(resolved).isDirectory()) {
+        throw new Error(`Carousel creative must be a directory inside creatives/: ${creative.filename}`);
+      }
+      const slides = listCarouselSlides(resolved);
+      if (slides.length < 2) {
+        throw new Error(`Carousel creative must contain at least 2 image slides: ${creative.filename}`);
+      }
+      if (slides.length > 10) {
+        throw new Error(`Carousel creative cannot contain more than 10 slides: ${creative.filename}`);
+      }
+      continue;
+    }
+    if (statSync(resolved).isDirectory()) {
+      throw new Error(`Non-carousel creative must be a file: ${creative.filename}`);
     }
   }
 }
@@ -279,12 +312,29 @@ function requireArray(value, field) {
   return value;
 }
 
+function readOptionalArray(value) {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  return requireArray(value, "videos/carousels");
+}
+
+function listCarouselSlides(dir) {
+  return readdirSync(dir)
+    .filter((file) => imageExtensions.has(extname(file).toLowerCase()))
+    .sort();
+}
+
+function isImageFile(filePath) {
+  return imageExtensions.has(extname(filePath).toLowerCase());
+}
+
 function printPreview(preview) {
   console.log(`Campaign: ${preview.campaignName}`);
   console.log(`Account: ${preview.account}`);
   console.log(`Budget: $${preview.dailyBudgetUsd}`);
   console.log(`Bid caps: ${preview.bidCapsUsd.join(", ")}`);
-  console.log(`Videos: ${preview.adsToCreate / preview.adsetsToCreate}`);
+  console.log(`Creatives: ${preview.adsToCreate / preview.adsetsToCreate}`);
   console.log("");
   console.log("Will create:");
   console.log(`${preview.campaignsToCreate} campaign`);

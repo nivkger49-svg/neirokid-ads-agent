@@ -19,7 +19,14 @@
     "creative:intake:preview": "node scripts/creative-intake.mjs preview",
     "creative:intake:approve": "node scripts/creative-intake.mjs approve",
     "brain:sync-launched": "node scripts/hypothesis-sync-launched.mjs",
-    "history:discover-main": "node scripts/history-discover-main.mjs"
+    "brain:apply-visual-analysis": "node scripts/brain-apply-visual-analysis.mjs",
+    "carousel:select-slides": "node scripts/carousel-select-slides.mjs",
+    "history:discover-main": "node scripts/history-discover-main.mjs",
+    "history:top-creatives": "node scripts/history-top-creatives.mjs",
+    "history:import-winners": "node scripts/history-import-winners.mjs",
+    "advertisers:discover": "node scripts/advertisers-discover.mjs",
+    "references:collect": "node scripts/references-collect.mjs",
+    "references:top": "node scripts/references-top.mjs"
   },
   "dependencies": {},
   "devDependencies": {

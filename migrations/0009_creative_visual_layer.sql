@@ -1,0 +1,11 @@
+ALTER TABLE creative_registry ADD COLUMN text_pain TEXT;
+ALTER TABLE creative_registry ADD COLUMN text_hook TEXT;
+ALTER TABLE creative_registry ADD COLUMN visual_pain TEXT;
+ALTER TABLE creative_registry ADD COLUMN visual_hook TEXT;
+ALTER TABLE creative_registry ADD COLUMN visual_concept TEXT;
+ALTER TABLE creative_registry ADD COLUMN visual_priority INTEGER DEFAULT 0;
+ALTER TABLE creative_registry ADD COLUMN conflict INTEGER DEFAULT 0;
+ALTER TABLE creative_registry ADD COLUMN final_pain TEXT;
+ALTER TABLE creative_registry ADD COLUMN final_hook TEXT;
+ALTER TABLE creative_registry ADD COLUMN image_path TEXT;
+ALTER TABLE creative_registry ADD COLUMN thumbnail_path TEXT;

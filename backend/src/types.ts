@@ -210,6 +210,17 @@ export interface CreativeRegistryInput {
   status?: CreativeStatus;
   sourceFile?: string;
   metaVideoId?: string;
+  textPain?: string;
+  textHook?: string;
+  visualPain?: string;
+  visualHook?: string;
+  visualConcept?: string;
+  visualPriority?: boolean;
+  conflict?: boolean;
+  finalPain?: string;
+  finalHook?: string;
+  imagePath?: string;
+  thumbnailPath?: string;
 }
 
 export interface CreativeRegistryRecord {
@@ -228,6 +239,17 @@ export interface CreativeRegistryRecord {
   status: CreativeStatus;
   sourceFile: string | null;
   metaVideoId: string | null;
+  textPain: string | null;
+  textHook: string | null;
+  visualPain: string | null;
+  visualHook: string | null;
+  visualConcept: string | null;
+  visualPriority: boolean;
+  conflict: boolean;
+  finalPain: string | null;
+  finalHook: string | null;
+  imagePath: string | null;
+  thumbnailPath: string | null;
 }
 
 export interface CreativeMetaMappingInput {
@@ -339,6 +361,15 @@ export interface CreativePerformanceRow {
   angle: string | null;
   format: string | null;
   offer: string | null;
+  textPain: string | null;
+  textHook: string | null;
+  visualPain: string | null;
+  visualHook: string | null;
+  visualConcept: string | null;
+  visualPriority: boolean;
+  conflict: boolean;
+  finalPain: string | null;
+  finalHook: string | null;
   spend: number;
   impressions: number;
   clicks: number;
@@ -441,6 +472,7 @@ export type CreativeLaunchStatus =
 export interface CreativeLaunchCreative {
   name: string;
   filename: string;
+  type?: "video" | "image" | "carousel";
 }
 
 export interface CreativeLaunchVariant {
@@ -476,6 +508,7 @@ export interface CreativeLaunchPreviewAd {
   name: string;
   creativeName: string;
   filename: string;
+  creativeType: "video" | "image" | "carousel";
   variantKey: string;
   angle: string;
   headline: string;

@@ -2,6 +2,10 @@
 
 Isolated report-only Meta Ads analytics agent for NeiroKid.
 
+Architecture and agent routing rules:
+
+- [Ads Agent Architecture](docs/ADS_AGENT_ARCHITECTURE.md)
+
 ## Isolation Rule
 
 This project is fully isolated from the existing NeiroKid app.
@@ -684,22 +688,72 @@ If `variants` are not provided, the launcher uses the default first-test copy se
 Default rule: copy variants do not create extra ads.
 Each generated ad uses the first-priority variant as its active copy, while all variants remain stored in the preview.
 
-This keeps the first creative test focused on video/idea and bid cap:
+This keeps the first creative test focused on creative idea and bid cap:
 
 ```txt
-adsToCreate = videos * bidCaps
+adsToCreate = creatives * bidCaps
 ```
 
 Do not switch back to separate-ads behavior unless the explicit goal is a copy matrix test.
 
-Local videos must be placed under:
+Local launch media must be placed under:
 
 ```txt
 /Users/mister/Documents/neirokid-ads-agent/creatives
 ```
 
-Files outside this directory are rejected before any Meta write calls. The `creatives/` directory is ignored by Git except for `.gitkeep`.
+Supported inputs:
+
+```txt
+creatives/
+  video1.mp4              # one video ad
+  static1.jpg             # one static image ad
+  carousel-evening/
+    01.jpg
+    02.jpg
+    03.jpg                # one carousel ad
+```
+
+Files outside this directory are rejected before any Meta write calls. Carousel folders must contain 2-10 JPG/PNG/WEBP slides. The `creatives/` directory is ignored by Git except for `.gitkeep`.
 `launch.yaml` is ignored by Git; `launch.example.yaml` is tracked.
+
+For carousel launch configs, use `carousels:` alongside or instead of `videos:`:
+
+```yaml
+account: test
+campaignName: IG Carousel Brain Test Top 5
+websiteUrl: https://mamabezkriku.com/public/vash-profil/
+budgetUsd: 15
+bidCapsUsd:
+  - 5
+headline: NeiroKid
+primaryText: |
+  Пройдіть коротке опитування та отримайте вправи саме для вашої дитини.
+carousels:
+  - carousel-evening
+  - carousel-body-first
+cta: LEARN_MORE
+```
+
+Brain can prepare carousel folders from the Instagram candidate shortlist and choose up to 10 slides per carousel:
+
+```bash
+npm run carousel:select-slides -- --limit 5 --maxSlides 10
+```
+
+The selector reads:
+
+```txt
+/Users/mister/Desktop/instagram_carousels_paid_test_candidates
+```
+
+It writes selected carousel folders into:
+
+```txt
+/Users/mister/Documents/neirokid-ads-agent/creatives
+```
+
+Each prepared folder includes `slide_selection.json` and `slide_selection.md`. The selector preserves the first hook slide, then prioritizes problem, reframe, proof, mechanism, solution, offer, and CTA slides while keeping the final order stable.
 
 Preview from `launch.yaml`:
 
@@ -752,16 +806,17 @@ Before any Meta write call, the CLI validates:
 - `CREATIVE_LAUNCH_ENABLED=true`;
 - required Meta env vars are present: `AD_ACCOUNT_TEST`, `META_MANAGEMENT_ACCESS_TOKEN`, `META_PAGE_ID`, `META_PIXEL_ID`, `META_TARGETING_JSON`;
 - `META_TARGETING_JSON` is valid JSON;
-- all creative files exist inside `creatives/`.
+- all creative files/folders exist inside `creatives/`;
+- carousel folders contain 2-10 image slides.
 
 If any validation fails, Meta calls = 0.
 
 The CLI only creates new entities:
 
-- upload video;
+- upload video or image assets;
 - create campaign with `status=PAUSED`;
 - create adsets with `status=PAUSED`;
-- create ad creatives;
+- create video, static image, or carousel ad creatives;
 - create ads with `status=PAUSED`.
 
 It never updates, pauses, activates, deletes, or changes budgets on existing Meta entities.
