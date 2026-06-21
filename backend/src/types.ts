@@ -677,6 +677,12 @@ export interface DailyReport {
     ctr: number;
     cpm: number;
     cpmUsd: number;
+    metaPurchases: number | null;
+    metaPurchaseValue: number | null;
+    metaCpaUsd: number | null;
+    metaRoas: number | null;
+    metaCpaMessage?: string;
+    metaRoasMessage?: string;
     purchases: number;
     paidEvents: number;
     renewals: number;
@@ -696,6 +702,9 @@ export interface DailyReport {
     cpaUsd: number | null;
     revenueUah: number;
     roas: number | null;
+    metaPurchases: number | null;
+    metaCpaUsd: number | null;
+    metaRoas: number | null;
     comparison?: {
       previousDate: string;
       spendChangePct: number | null;

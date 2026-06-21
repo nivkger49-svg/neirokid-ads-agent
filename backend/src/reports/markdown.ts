@@ -15,11 +15,24 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
   if (report.executiveSummary) {
     lines.push("## 📊 Краткое резюме");
     lines.push("");
+    lines.push("### Общие показатели");
+    lines.push("");
     lines.push(`- Расход USD: ${formatNumber(report.executiveSummary.spendUsd)}`);
     lines.push(`- Первые покупки: ${formatNumber(report.executiveSummary.firstPurchases)}`);
     lines.push(`- CPA USD: ${formatNullable(report.executiveSummary.cpaUsd)}`);
     lines.push(`- Выручка UAH: ${formatNumber(report.executiveSummary.revenueUah)}`);
     lines.push(`- ROAS: ${formatNullable(report.executiveSummary.roas)}`);
+    lines.push("");
+    lines.push("### Meta account-side attribution");
+    lines.push("");
+    lines.push(`- Показы: ${formatNumber(report.summary.impressions)}`);
+    lines.push(`- Клики: ${formatNumber(report.summary.clicks)}`);
+    lines.push(`- CTR: ${formatNumber(report.summary.ctr)}`);
+    lines.push(`- CPM USD: ${formatNumber(report.summary.cpmUsd)}`);
+    lines.push(`- Meta attributed purchases: ${formatNullable(report.executiveSummary.metaPurchases)}`);
+    lines.push(`- Meta CPA USD: ${formatNullable(report.executiveSummary.metaCpaUsd)}`);
+    lines.push(`- Meta purchase value: ${formatNullable(report.summary.metaPurchaseValue)}`);
+    lines.push(`- Meta ROAS: ${formatNullable(report.executiveSummary.metaRoas)}`);
     lines.push("");
     lines.push("### Тренд к предыдущему дню");
     lines.push("");
@@ -40,22 +53,12 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
 
   lines.push("## Сводка");
   lines.push("");
-  lines.push("### Meta");
+  lines.push("### Общие показатели");
   lines.push("");
   lines.push(`- Расход USD: ${formatNumber(report.summary.spendUsd)}`);
   lines.push(`- Расход UAH: ${formatNullable(report.summary.spendUah)}`);
-  lines.push(`- Показы: ${formatNumber(report.summary.impressions)}`);
-  lines.push(`- Клики: ${formatNumber(report.summary.clicks)}`);
-  lines.push(`- CTR: ${formatNumber(report.summary.ctr)}`);
-  lines.push(`- CPM USD: ${formatNumber(report.summary.cpmUsd)}`);
-  lines.push("");
-  lines.push("### Аналитика");
-  lines.push("");
   lines.push(`- Первые покупки: ${formatNumber(report.summary.purchases)}`);
   lines.push(`- Net revenue UAH: ${formatNumber(report.summary.netRevenue)}`);
-  lines.push("");
-  lines.push("### Смешанная атрибуция");
-  lines.push("");
   lines.push(`- Blended CPA USD: ${formatNullable(report.summary.blendedCpaUsd)}`);
   lines.push(`- Blended CPA UAH: ${formatNullable(report.summary.blendedCpaUah)}`);
   if (report.summary.cpaMessage) {
@@ -64,6 +67,24 @@ export function renderMarkdownReport(report: Omit<DailyReport, "markdown">): str
   lines.push(`- Blended ROAS: ${formatNullable(report.summary.blendedRoas)}`);
   if (report.summary.roasMessage) {
     lines.push(`- ${report.summary.roasMessage}`);
+  }
+  lines.push("");
+
+  lines.push("### Meta account-side attribution");
+  lines.push("");
+  lines.push(`- Показы: ${formatNumber(report.summary.impressions)}`);
+  lines.push(`- Клики: ${formatNumber(report.summary.clicks)}`);
+  lines.push(`- CTR: ${formatNumber(report.summary.ctr)}`);
+  lines.push(`- CPM USD: ${formatNumber(report.summary.cpmUsd)}`);
+  lines.push(`- Meta attributed purchases: ${formatNullable(report.summary.metaPurchases)}`);
+  lines.push(`- Meta CPA USD: ${formatNullable(report.summary.metaCpaUsd)}`);
+  if (report.summary.metaCpaMessage) {
+    lines.push(`- ${report.summary.metaCpaMessage}`);
+  }
+  lines.push(`- Meta purchase value: ${formatNullable(report.summary.metaPurchaseValue)}`);
+  lines.push(`- Meta ROAS: ${formatNullable(report.summary.metaRoas)}`);
+  if (report.summary.metaRoasMessage) {
+    lines.push(`- ${report.summary.metaRoasMessage}`);
   }
   lines.push("");
 

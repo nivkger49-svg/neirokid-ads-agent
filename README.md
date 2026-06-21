@@ -572,6 +572,29 @@ The MVP report uses blended daily attribution:
 - Blended CPA USD is `spend_usd / first_paid`.
 - Blended CPA UAH is `spend_uah / first_paid`.
 - Blended ROAS is `net_revenue_uah / spend_uah`.
+
+Each daily report now shows two clearly separated summary layers:
+
+- top block: general business/admin metrics:
+  - spend USD
+  - first purchases
+  - blended CPA USD / UAH
+  - revenue UAH
+  - blended ROAS
+- separate Meta account-side attribution block:
+  - impressions
+  - clicks
+  - CTR
+  - CPM USD
+  - Meta attributed purchases
+  - Meta CPA USD
+  - Meta purchase value
+  - Meta ROAS
+
+This keeps the report readable for both accounts:
+
+- the top block shows business-side blended outcome;
+- the Meta block shows account-side attributed purchase efficiency.
 - Meta `time_range.since/until` uses the ad account timezone, currently `Europe/Bucharest`.
 - Analytics uses `user_commercial_daily.date` for the same `YYYY-MM-DD`.
 

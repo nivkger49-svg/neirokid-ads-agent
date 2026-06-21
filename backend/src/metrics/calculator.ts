@@ -12,6 +12,10 @@ export function summarizeBlendedMetrics(
   const spendUah = usdUahRate !== null ? spend * usdUahRate : null;
   const impressions = sum(base, "impressions");
   const clicks = sum(base, "clicks");
+  const metaPurchases = sumNullable(base, "meta_purchases");
+  const metaPurchaseValue = sumNullable(base, "meta_purchase_value");
+  const metaCpaUsd = metaPurchases > 0 ? spend / metaPurchases : null;
+  const metaRoas = spend > 0 && metaPurchaseValue > 0 ? metaPurchaseValue / spend : null;
 
   return {
     spend,
@@ -22,6 +26,18 @@ export function summarizeBlendedMetrics(
     ctr: impressions > 0 ? (clicks / impressions) * 100 : 0,
     cpm: impressions > 0 ? (spend / impressions) * 1000 : 0,
     cpmUsd: impressions > 0 ? (spend / impressions) * 1000 : 0,
+    metaPurchases: metaPurchases > 0 ? metaPurchases : null,
+    metaPurchaseValue: metaPurchaseValue > 0 ? metaPurchaseValue : null,
+    metaCpaUsd,
+    metaRoas,
+    metaCpaMessage:
+      metaPurchases > 0 ? undefined : "Meta CPA недоступен: Meta account не вернул attributed purchases.",
+    metaRoasMessage:
+      spend <= 0
+        ? "Meta ROAS недоступен: нет spend."
+        : metaPurchaseValue <= 0
+          ? "Meta ROAS недоступен: Meta account не вернул purchase value."
+          : undefined,
     purchases: analytics.purchases,
     paidEvents: analytics.paidEvents,
     renewals: analytics.renewals,
@@ -45,6 +61,16 @@ export function summarizeBlendedMetrics(
 
 function sum(rows: Array<EntityMetrics | MetaInsight>, key: keyof MetaInsight): number {
   return rows.reduce((total, row) => total + Number(row[key] ?? 0), 0);
+}
+
+function sumNullable(rows: Array<EntityMetrics | MetaInsight>, key: keyof MetaInsight): number {
+  return rows.reduce((total, row) => {
+    const value = row[key];
+    if (typeof value === "number") {
+      return total + value;
+    }
+    return total;
+  }, 0);
 }
 
 export function roundMetric(value: number | null, digits = 2): number | null {

@@ -131,6 +131,9 @@ function buildExecutiveSummary(
       cpaUsd: summary.blendedCpaUsd,
       revenueUah: summary.netRevenue,
       roas: summary.blendedRoas,
+      metaPurchases: summary.metaPurchases,
+      metaCpaUsd: summary.metaCpaUsd,
+      metaRoas: summary.metaRoas,
       comparisonMessage: "Нет доступного сравнения с предыдущим периодом."
     };
   }
@@ -147,6 +150,9 @@ function buildExecutiveSummary(
     cpaUsd: summary.blendedCpaUsd,
     revenueUah: summary.netRevenue,
     roas: summary.blendedRoas,
+    metaPurchases: summary.metaPurchases,
+    metaCpaUsd: summary.metaCpaUsd,
+    metaRoas: summary.metaRoas,
     comparison: {
       previousDate,
       spendChangePct,
