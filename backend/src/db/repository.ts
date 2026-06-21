@@ -43,6 +43,8 @@ import {
 } from "../brain/promptRules";
 import { nowIso } from "../utils/date";
 
+let creativeRegistrySchemaReady = false;
+
 export async function createReportRun(
   env: Env,
   reportDate: string,
@@ -478,17 +480,24 @@ export async function upsertCreativeRegistry(
   env: Env,
   input: CreativeRegistryInput
 ): Promise<CreativeRegistryRecord> {
+  await ensureCreativeRegistryColumns(env);
   const now = nowIso();
   const status = input.status ?? "READY";
+  const intakeType = input.intakeType ?? "spec_missing";
+  const metadataSource = input.metadataSource ?? "local_stt_inference";
   await env.ADS_AGENT_DB.prepare(
     `INSERT INTO creative_registry (
-       creative_id, created_at, updated_at, title, hook, pain, angle, format,
+       creative_id, created_at, updated_at, intake_type, metadata_source, confidence_score, needs_review, title, hook, pain, angle, format,
        offer, cta, language, notes, status, source_file, meta_video_id,
        text_pain, text_hook, visual_pain, visual_hook, visual_concept,
        visual_priority, conflict, final_pain, final_hook, image_path, thumbnail_path
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(creative_id) DO UPDATE SET
        updated_at = excluded.updated_at,
+       intake_type = COALESCE(excluded.intake_type, intake_type),
+       metadata_source = COALESCE(excluded.metadata_source, metadata_source),
+       confidence_score = COALESCE(excluded.confidence_score, confidence_score),
+       needs_review = COALESCE(excluded.needs_review, needs_review),
        title = excluded.title,
        hook = excluded.hook,
        pain = excluded.pain,
@@ -517,6 +526,10 @@ export async function upsertCreativeRegistry(
       input.creativeId,
       now,
       now,
+      intakeType,
+      metadataSource,
+      input.confidenceScore ?? null,
+      input.needsReview === undefined ? 0 : input.needsReview ? 1 : 0,
       input.title ?? null,
       input.hook ?? null,
       input.pain ?? null,
@@ -544,7 +557,7 @@ export async function upsertCreativeRegistry(
     .run();
 
   const row = await env.ADS_AGENT_DB.prepare(
-    `SELECT creative_id, created_at, updated_at, title, hook, pain, angle, format,
+    `SELECT creative_id, created_at, updated_at, intake_type, metadata_source, confidence_score, needs_review, title, hook, pain, angle, format,
             offer, cta, language, notes, status, source_file, meta_video_id,
             text_pain, text_hook, visual_pain, visual_hook, visual_concept,
             visual_priority, conflict, final_pain, final_hook, image_path, thumbnail_path
@@ -564,8 +577,9 @@ export async function getCreativeRegistry(
   env: Env,
   creativeId: string
 ): Promise<CreativeRegistryRecord | null> {
+  await ensureCreativeRegistryColumns(env);
   const row = await env.ADS_AGENT_DB.prepare(
-    `SELECT creative_id, created_at, updated_at, title, hook, pain, angle, format,
+    `SELECT creative_id, created_at, updated_at, intake_type, metadata_source, confidence_score, needs_review, title, hook, pain, angle, format,
             offer, cta, language, notes, status, source_file, meta_video_id,
             text_pain, text_hook, visual_pain, visual_hook, visual_concept,
             visual_priority, conflict, final_pain, final_hook, image_path, thumbnail_path
@@ -576,6 +590,43 @@ export async function getCreativeRegistry(
     .first<CreativeRegistryRow>();
 
   return row ? normalizeCreativeRegistry(row) : null;
+}
+
+async function ensureCreativeRegistryColumns(env: Env): Promise<void> {
+  if (creativeRegistrySchemaReady) {
+    return;
+  }
+
+  const info = await env.ADS_AGENT_DB.prepare("PRAGMA table_info(creative_registry)").all<{
+    name: string;
+  }>();
+  const existing = new Set((info.results ?? []).map((row) => row.name));
+
+  const statements = [
+    ["intake_type", "ALTER TABLE creative_registry ADD COLUMN intake_type TEXT DEFAULT 'spec_missing'"],
+    ["metadata_source", "ALTER TABLE creative_registry ADD COLUMN metadata_source TEXT DEFAULT 'local_stt_inference'"],
+    ["confidence_score", "ALTER TABLE creative_registry ADD COLUMN confidence_score REAL"],
+    ["needs_review", "ALTER TABLE creative_registry ADD COLUMN needs_review INTEGER DEFAULT 0"],
+    ["text_pain", "ALTER TABLE creative_registry ADD COLUMN text_pain TEXT"],
+    ["text_hook", "ALTER TABLE creative_registry ADD COLUMN text_hook TEXT"],
+    ["visual_pain", "ALTER TABLE creative_registry ADD COLUMN visual_pain TEXT"],
+    ["visual_hook", "ALTER TABLE creative_registry ADD COLUMN visual_hook TEXT"],
+    ["visual_concept", "ALTER TABLE creative_registry ADD COLUMN visual_concept TEXT"],
+    ["visual_priority", "ALTER TABLE creative_registry ADD COLUMN visual_priority INTEGER DEFAULT 0"],
+    ["conflict", "ALTER TABLE creative_registry ADD COLUMN conflict INTEGER DEFAULT 0"],
+    ["final_pain", "ALTER TABLE creative_registry ADD COLUMN final_pain TEXT"],
+    ["final_hook", "ALTER TABLE creative_registry ADD COLUMN final_hook TEXT"],
+    ["image_path", "ALTER TABLE creative_registry ADD COLUMN image_path TEXT"],
+    ["thumbnail_path", "ALTER TABLE creative_registry ADD COLUMN thumbnail_path TEXT"]
+  ] as const;
+
+  for (const [column, sql] of statements) {
+    if (!existing.has(column)) {
+      await env.ADS_AGENT_DB.prepare(sql).run();
+    }
+  }
+
+  creativeRegistrySchemaReady = true;
 }
 
 export async function createCreativeMetaMapping(
@@ -1034,6 +1085,10 @@ interface CreativeRegistryRow {
   creative_id: string;
   created_at: string;
   updated_at: string;
+  intake_type: "spec_provided" | "spec_missing" | null;
+  metadata_source: "creative_json" | "manual_override" | "local_stt_inference" | "filename_fallback" | null;
+  confidence_score: number | null;
+  needs_review: number | null;
   title: string | null;
   hook: string | null;
   pain: string | null;
@@ -1211,6 +1266,10 @@ function normalizeCreativeRegistry(row: CreativeRegistryRow): CreativeRegistryRe
     creativeId: row.creative_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    intakeType: row.intake_type ?? "spec_missing",
+    metadataSource: row.metadata_source ?? "local_stt_inference",
+    confidenceScore: row.confidence_score,
+    needsReview: Boolean(row.needs_review),
     title: row.title,
     hook: row.hook,
     pain: row.pain,

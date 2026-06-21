@@ -451,8 +451,24 @@ npm run flow:new-test -- --mode prepare --latest 2 --budget-usd 5 --bid-caps 4,5
 1. scan the latest videos in `creatives/`;
 2. run Creative Intake v2;
 3. register approved creative cards in `creative_registry`;
-4. create a stored launch preview;
-5. show which `creativeId` will map to which generated ads.
+4. create or reuse a `creative_hypotheses` row for each creative and link it into the Hypothesis Matrix;
+5. create a stored launch preview;
+6. show which `creativeId` will map to which generated ads.
+
+Source routing:
+
+- `internal_package`: the video has a sibling `.creative.json` sidecar and the flow treats it as the source of truth for title, hook, pain, angle, offer, CTA, and language.
+- `external_inferred`: the video has no sidecar, so Creative Intake falls back to local speech-to-text plus heuristic classification.
+
+For both source types, the flow writes baseline matrix fields immediately:
+
+- `textPain`
+- `textHook`
+- `finalPain`
+- `finalHook`
+- `visualConcept`
+
+This means a new creative can enter the Brain layer before Meta launch and before any later visual-analysis refinement.
 
 Ad count rule:
 

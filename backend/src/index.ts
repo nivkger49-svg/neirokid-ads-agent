@@ -531,6 +531,10 @@ function parseCreativeRegistryInput(value: unknown): CreativeRegistryInput | { e
   }
   return {
     creativeId,
+    intakeType: readOptionalCreativeIntakeType(body.intakeType),
+    metadataSource: readOptionalCreativeMetadataSource(body.metadataSource),
+    confidenceScore: readOptionalNumber(body.confidenceScore),
+    needsReview: readOptionalBoolean(body.needsReview),
     title: readOptionalString(body.title),
     hook: readOptionalString(body.hook),
     pain: readOptionalString(body.pain),
@@ -689,6 +693,32 @@ function readOptionalBoolean(value: unknown): boolean | undefined {
     }
   }
   return undefined;
+}
+
+function readOptionalNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function readOptionalCreativeIntakeType(value: unknown): "spec_provided" | "spec_missing" | undefined {
+  return value === "spec_provided" || value === "spec_missing" ? value : undefined;
+}
+
+function readOptionalCreativeMetadataSource(
+  value: unknown
+): "creative_json" | "manual_override" | "local_stt_inference" | "filename_fallback" | undefined {
+  return value === "creative_json" ||
+    value === "manual_override" ||
+    value === "local_stt_inference" ||
+    value === "filename_fallback"
+    ? value
+    : undefined;
 }
 
 function isCreativeLaunchStatus(value: unknown): value is CreativeLaunchStatus {

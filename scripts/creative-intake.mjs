@@ -88,6 +88,10 @@ export async function buildDrafts(options, env) {
 
 function buildDraft(video, env) {
   const stem = parse(video.filename).name;
+  const spec = readCreativeSpec(video);
+  if (spec) {
+    return buildDraftFromSpec(video, spec);
+  }
   const warnings = [];
   const transcriptResult = transcribeVideo(video, env);
   warnings.push(...transcriptResult.warnings);
@@ -118,6 +122,8 @@ function buildDraft(video, env) {
 
   return {
     creativeId,
+    intakeType: "spec_missing",
+    metadataSource: transcriptResult.ok ? "local_stt_inference" : "filename_fallback",
     title,
     hook,
     pain,
@@ -138,10 +144,44 @@ function buildDraft(video, env) {
     audioFile: transcriptResult.audioFile ? basename(transcriptResult.audioFile) : null,
     status: confidenceScore >= lowConfidenceThreshold ? "READY" : "IDEA",
     confidenceScore,
+    needsReview: confidenceScore < lowConfidenceThreshold,
     confidenceLevel: confidenceLevel(confidenceScore),
     warnings,
     alreadyRegistered: false
   };
+}
+
+function buildDraftFromSpec(video, spec) {
+  const creativeId = readRequiredSpecString(spec.creative_id, "creative_id");
+  const sourceVideo = readRequiredSpecString(spec.source_video, "source_video");
+  if (sourceVideo !== video.filename) {
+    throw new Error(`Creative spec source_video mismatch for ${video.filename}: expected ${video.filename}, received ${sourceVideo}`);
+  }
+  const draft = {
+    creativeId,
+    intakeType: "spec_provided",
+    metadataSource: "creative_json",
+    title: readRequiredSpecString(spec.title, "title"),
+    hook: readRequiredSpecString(spec.hook, "hook"),
+    pain: readRequiredSpecString(spec.pain, "pain"),
+    angle: readRequiredSpecString(spec.angle, "angle"),
+    format: readRequiredSpecString(spec.format, "format"),
+    offer: readRequiredSpecString(spec.offer, "offer"),
+    cta: readRequiredSpecString(spec.cta, "cta"),
+    language: readRequiredSpecString(spec.language, "language"),
+    notes: buildSpecNotes(spec),
+    sourceFile: video.filename,
+    transcript: typeof spec.voiceover_text === "string" ? spec.voiceover_text : "",
+    transcriptSource: "creative_json",
+    audioFile: null,
+    status: "READY",
+    confidenceScore: 1,
+    needsReview: false,
+    confidenceLevel: "high",
+    warnings: [],
+    alreadyRegistered: false
+  };
+  return draft;
 }
 
 function transcribeVideo(video, env) {
@@ -401,6 +441,10 @@ async function isAlreadyRegistered(env, creativeId) {
 export function toRegistryPayload(draft) {
   return {
     creativeId: draft.creativeId,
+    intakeType: draft.intakeType,
+    metadataSource: draft.metadataSource,
+    confidenceScore: draft.confidenceScore,
+    needsReview: draft.needsReview,
     title: draft.title,
     hook: draft.hook,
     pain: draft.pain,
@@ -411,7 +455,14 @@ export function toRegistryPayload(draft) {
     language: draft.language,
     notes: draft.notes,
     status: draft.status,
-    sourceFile: draft.sourceFile
+    sourceFile: draft.sourceFile,
+    textPain: draft.pain,
+    textHook: draft.hook,
+    visualConcept: draft.intakeType === "spec_provided"
+      ? `${draft.format ?? "video"} / internal package`
+      : `${draft.format ?? "video"} / external inferred`,
+    finalPain: draft.pain,
+    finalHook: draft.hook
   };
 }
 
@@ -423,9 +474,35 @@ function printPreview(drafts) {
   console.log(JSON.stringify({
     ok: true,
     count: drafts.length,
-    input: "video_only",
+    input: drafts.every((draft) => draft.intakeType === "spec_provided") ? "spec_only" : "mixed",
     drafts
   }, null, 2));
+}
+
+function readCreativeSpec(video) {
+  const specPath = join(creativesDir, `${parse(video.filename).name}.creative.json`);
+  if (!existsSync(specPath)) {
+    return null;
+  }
+  try {
+    return JSON.parse(readFileSync(specPath, "utf8"));
+  } catch (error) {
+    throw new Error(`Invalid creative spec JSON for ${video.filename}: ${compactError(error instanceof Error ? error.message : String(error))}`);
+  }
+}
+
+function readRequiredSpecString(value, field) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error(`Creative spec field ${field} is required.`);
+  }
+  return value.trim();
+}
+
+function buildSpecNotes(spec) {
+  return [
+    "Creative Intake source: structured creative.json",
+    typeof spec.voiceover_text === "string" && spec.voiceover_text.trim() ? `Voiceover:\n${spec.voiceover_text.trim()}` : null
+  ].filter(Boolean).join("\n");
 }
 
 function parseArgs(args) {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { buildDrafts, loadEnv, loadWorkerUrl, safeErrorMessage, toRegistryPayload, workerPost } from "./creative-intake.mjs";
+import { ensureCreativeHypothesisSync } from "./brain-hypothesis-sync.mjs";
 
 const canonicalDestinationUrl = "https://mamabezkriku.com/public/vash-profil/";
 const defaultBidCapsUsd = [4, 5];
@@ -46,20 +47,39 @@ async function main() {
   const apiKey = readString(env.REPORT_API_KEY, "REPORT_API_KEY");
 
   const registered = [];
+  const hypotheses = [];
   for (const draft of drafts) {
-    if (draft.alreadyRegistered) {
-      registered.push({ creativeId: draft.creativeId, status: "already_registered" });
-      continue;
+    if (draft.alreadyRegistered && !shouldRefreshRegistry(draft)) {
+      registered.push({
+        creativeId: draft.creativeId,
+        status: "already_registered",
+        source: sourceKind(draft)
+      });
+    } else {
+      const response = await workerPost(workerUrl, apiKey, "/creative/register", toRegistryPayload(draft));
+      registered.push({
+        creativeId: draft.creativeId,
+        status: draft.alreadyRegistered ? "updated_from_package" : response.creative?.status ?? draft.status,
+        source: sourceKind(draft)
+      });
     }
-    const response = await workerPost(workerUrl, apiKey, "/creative/register", toRegistryPayload(draft));
-    registered.push({
+    const hypothesisSync = await ensureCreativeHypothesisSync({
+      workerUrl,
+      apiKey,
+      creativeId: draft.creativeId
+    });
+    hypotheses.push({
       creativeId: draft.creativeId,
-      status: response.creative?.status ?? draft.status
+      hypothesisId: hypothesisSync.hypothesis.id,
+      hypothesisNumber: hypothesisSync.hypothesis.hypothesisNumber,
+      matchedExisting: hypothesisSync.matchedExisting,
+      mappingId: hypothesisSync.mappingId
     });
   }
 
   const preview = await workerPost(workerUrl, apiKey, "/launches/preview", plan);
   printLaunchPreview(preview);
+  printHypothesisPreview(hypotheses);
 
   if (mode === "prepare") {
     console.log("");
@@ -68,6 +88,7 @@ async function main() {
       ok: true,
       mode,
       registered,
+      hypotheses,
       launchId: preview.launchId,
       metaCalls: 0
     }, null, 2));
@@ -81,6 +102,7 @@ async function main() {
       ok: true,
       mode,
       registered,
+      hypotheses,
       launchId: preview.launchId,
       draftReady: true,
       metaCalls: 0
@@ -144,6 +166,7 @@ function printFlowPreview(input) {
     console.log(`  angle: ${draft.angle ?? "unknown"}`);
     console.log(`  format: ${draft.format ?? "unknown"}`);
     console.log(`  language: ${draft.language ?? "unknown"}`);
+    console.log(`  source: ${sourceKind(draft)}`);
     console.log(`  confidence: ${draft.confidenceScore} (${draft.confidenceLevel})`);
     console.log(`  registry: ${draft.alreadyRegistered ? "already registered" : "will register in prepare/draft mode"}`);
     if (draft.warnings.length > 0) {
@@ -164,6 +187,14 @@ function printLaunchPreview(preview) {
   console.log("Planned mapping after draft create:");
   for (const ad of preview.ads ?? []) {
     console.log(`- ${ad.creativeName} -> ${ad.name}`);
+  }
+}
+
+function printHypothesisPreview(rows) {
+  console.log("");
+  console.log("Hypothesis matrix:");
+  for (const row of rows) {
+    console.log(`- ${row.creativeId} -> ${row.hypothesisNumber}${row.matchedExisting ? " (existing)" : " (new)"}`);
   }
 }
 
@@ -214,4 +245,15 @@ function readString(value, name) {
     throw new Error(`Missing required value: ${name}`);
   }
   return value.trim();
+}
+
+function sourceKind(draft) {
+  if (draft.intakeType === "spec_provided") {
+    return "internal_package";
+  }
+  return "external_inferred";
+}
+
+function shouldRefreshRegistry(draft) {
+  return draft.intakeType === "spec_provided";
 }

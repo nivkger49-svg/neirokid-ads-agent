@@ -70,6 +70,12 @@ export type MetaTopSort =
   | "highest_meta_purchases"
   | "highest_meta_roas";
 export type CreativeStatus = "IDEA" | "READY" | "TESTING" | "WINNER" | "LOSER" | "ARCHIVED";
+export type CreativeIntakeType = "spec_provided" | "spec_missing";
+export type CreativeMetadataSource =
+  | "creative_json"
+  | "manual_override"
+  | "local_stt_inference"
+  | "filename_fallback";
 export type HypothesisStatus = "IDEA" | "READY" | "TESTING" | "WINNER" | "LOSER" | "ARCHIVED";
 export type HypothesisTestGoal = "HOOK" | "PAIN" | "ANGLE" | "FORMAT" | "PROOF" | "OFFER";
 export type HypothesisDecision =
@@ -198,6 +204,10 @@ export interface MetaTopReport {
 
 export interface CreativeRegistryInput {
   creativeId: string;
+  intakeType?: CreativeIntakeType;
+  metadataSource?: CreativeMetadataSource;
+  confidenceScore?: number;
+  needsReview?: boolean;
   title?: string;
   hook?: string;
   pain?: string;
@@ -227,6 +237,10 @@ export interface CreativeRegistryRecord {
   creativeId: string;
   createdAt: string;
   updatedAt: string;
+  intakeType: CreativeIntakeType;
+  metadataSource: CreativeMetadataSource;
+  confidenceScore: number | null;
+  needsReview: boolean;
   title: string | null;
   hook: string | null;
   pain: string | null;
