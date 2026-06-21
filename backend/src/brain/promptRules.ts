@@ -146,6 +146,8 @@ export function buildCampaignPreflightChecklist(
   plan: CreativeLaunchRequest,
   preview: Pick<CreativeLaunchPreview, "adsToCreate" | "adsetsToCreate" | "campaignsToCreate" | "safety" | "destinationUrl">
 ): CampaignPreflightCheck[] {
+  const launchMode = plan.launchMode ?? "bid_cap";
+  const expectedAds = plan.creatives.length * preview.adsetsToCreate;
   return [
     {
       id: "status_paused",
@@ -162,8 +164,11 @@ export function buildCampaignPreflightChecklist(
     {
       id: "copy_variant_scope",
       label: "Copy-варианты не умножают ads",
-      status: preview.adsToCreate === plan.creatives.length * plan.bidCapsUsd.length ? "pass" : "warn",
-      detail: `Ожидаемое число ads = creatives * bid caps = ${plan.creatives.length} * ${plan.bidCapsUsd.length}. Carousel folder считается одним creative.`
+      status: preview.adsToCreate === expectedAds ? "pass" : "warn",
+      detail:
+        launchMode === "max_value"
+          ? `Ожидаемое число ads = creatives * 1 adset = ${plan.creatives.length}. Carousel folder считается одним creative.`
+          : `Ожидаемое число ads = creatives * bid caps = ${plan.creatives.length} * ${plan.bidCapsUsd.length}. Carousel folder считается одним creative.`
     },
     {
       id: "canonical_destination",
@@ -181,7 +186,10 @@ export function buildCampaignPreflightChecklist(
       id: "creative_mapping_ready",
       label: "Creative mapping можно записать после draft creation",
       status: "pass",
-      detail: "Каждый planned ad хранит creativeName, filename, bid cap и UTM content, нужные для creative_meta_mapping."
+      detail:
+        launchMode === "max_value"
+          ? "Каждый planned ad хранит creativeName, filename, launch mode и UTM content, нужные для creative_meta_mapping."
+          : "Каждый planned ad хранит creativeName, filename, bid cap и UTM content, нужные для creative_meta_mapping."
     }
   ];
 }

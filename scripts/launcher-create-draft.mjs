@@ -13,6 +13,7 @@ const opsPath = join(rootDir, "ops.json");
 const metaDefaults = {
   META_OBJECTIVE: "OUTCOME_SALES",
   META_BID_STRATEGY: "LOWEST_COST_WITH_BID_CAP",
+  META_MAX_VALUE_BID_STRATEGY: "LOWEST_COST_WITHOUT_CAP",
   META_OPTIMIZATION_GOAL: "OFFSITE_CONVERSIONS",
   META_BILLING_EVENT: "IMPRESSIONS",
   META_CONVERSION_EVENT: "PURCHASE"
@@ -191,7 +192,8 @@ async function main() {
         name: adset.name,
         campaignId,
         dailyBudgetMinorUnits: launch.preview.dailyBudgetMinorUnits,
-        bidCapMinorUnits: adset.bidCapMinorUnits
+        bidCapMinorUnits: adset.bidCapMinorUnits,
+        launchMode: launch.preview.launchMode
       });
       createdAdsets.set(adset.name, response.id);
       await logAction(workerUrl, apiKey, launchId, {
@@ -205,6 +207,7 @@ async function main() {
           campaignId,
           dailyBudgetMinorUnits: launch.preview.dailyBudgetMinorUnits,
           bidCapMinorUnits: adset.bidCapMinorUnits,
+          launchMode: launch.preview.launchMode,
           status: "PAUSED"
         },
         response
@@ -215,7 +218,7 @@ async function main() {
       const videoId = uploadedVideos.get(ad.creativeName);
       const imageHash = uploadedImages.get(ad.creativeName);
       const carouselImageHashes = getCarouselImageHashes(launch, ad, uploadedImages);
-      const adsetName = adsetNameForBidCap(launch, ad.bidCapUsd);
+      const adsetName = adsetNameForLaunch(launch, ad.bidCapUsd);
       const adsetId = createdAdsets.get(adsetName);
       if ((!videoId && !imageHash && carouselImageHashes.length === 0) || !adsetId) {
         throw new Error(`Missing media or adset state for ad: ${ad.name}`);
@@ -409,12 +412,13 @@ function createMetaClient(env, launchAccountId) {
     },
 
     createAdset(input) {
-      return metaPostForm(`${graphBase}/${adAccountId}/adsets`, token, {
+      const values = {
         name: input.name,
         campaign_id: input.campaignId,
         daily_budget: String(input.dailyBudgetMinorUnits),
-        bid_amount: String(input.bidCapMinorUnits),
-        bid_strategy: metaConfig.META_BID_STRATEGY,
+        bid_strategy: input.launchMode === "max_value"
+          ? metaConfig.META_MAX_VALUE_BID_STRATEGY
+          : metaConfig.META_BID_STRATEGY,
         billing_event: metaConfig.META_BILLING_EVENT,
         optimization_goal: metaConfig.META_OPTIMIZATION_GOAL,
         promoted_object: JSON.stringify({
@@ -423,7 +427,11 @@ function createMetaClient(env, launchAccountId) {
         }),
         targeting: JSON.stringify(targeting),
         status: "PAUSED"
-      }, {
+      };
+      if (input.launchMode !== "max_value") {
+        values.bid_amount = String(input.bidCapMinorUnits);
+      }
+      return metaPostForm(`${graphBase}/${adAccountId}/adsets`, token, values, {
         stepName: "create_adset"
       });
     },
@@ -1009,7 +1017,14 @@ function inferVisual(creative) {
   return "local video creative";
 }
 
-function adsetNameForBidCap(launch, bidCapUsd) {
+function adsetNameForLaunch(launch, bidCapUsd) {
+  if (launch.preview.launchMode === "max_value") {
+    const [singleAdset] = launch.preview.adsets;
+    if (!singleAdset) {
+      throw new Error("Missing max value adset preview.");
+    }
+    return singleAdset.name;
+  }
   const adset = launch.preview.adsets.find((candidate) => candidate.bidCapUsd === bidCapUsd);
   if (!adset) {
     throw new Error(`Missing adset preview for bid cap: ${bidCapUsd}`);

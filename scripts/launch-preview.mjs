@@ -64,12 +64,11 @@ export function buildPlanFromYaml(configPath) {
   ];
   return {
     account: readString(config.account || "test", "account"),
+    launchMode: readLaunchMode(config.launchMode),
     campaignName: readString(config.campaignName, "campaignName"),
     destinationUrl: readString(config.websiteUrl, "websiteUrl"),
     dailyBudgetUsd: readNumber(config.budgetUsd, "budgetUsd"),
-    bidCapsUsd: requireArray(config.bidCapsUsd, "bidCapsUsd").map((value, index) =>
-      readNumber(value, `bidCapsUsd[${index}]`)
-    ),
+    bidCapsUsd: readBidCaps(config),
     creatives,
     primaryText: readString(config.primaryText, "primaryText"),
     headline: readString(config.headline, "headline"),
@@ -319,6 +318,27 @@ function readOptionalArray(value) {
   return requireArray(value, "videos/carousels");
 }
 
+function readLaunchMode(value) {
+  if (value === undefined || value === null || value === "") {
+    return "bid_cap";
+  }
+  const normalized = readString(value, "launchMode");
+  if (normalized !== "bid_cap" && normalized !== "max_value") {
+    throw new Error("launchMode must be bid_cap or max_value.");
+  }
+  return normalized;
+}
+
+function readBidCaps(config) {
+  const launchMode = readLaunchMode(config.launchMode);
+  if (launchMode === "max_value") {
+    return [];
+  }
+  return requireArray(config.bidCapsUsd, "bidCapsUsd").map((value, index) =>
+    readNumber(value, `bidCapsUsd[${index}]`)
+  );
+}
+
 function listCarouselSlides(dir) {
   return readdirSync(dir)
     .filter((file) => imageExtensions.has(extname(file).toLowerCase()))
@@ -333,7 +353,8 @@ function printPreview(preview) {
   console.log(`Campaign: ${preview.campaignName}`);
   console.log(`Account: ${preview.account}`);
   console.log(`Budget: $${preview.dailyBudgetUsd}`);
-  console.log(`Bid caps: ${preview.bidCapsUsd.join(", ")}`);
+  console.log(`Launch mode: ${preview.launchMode}`);
+  console.log(`Bid caps: ${preview.bidCapsUsd.length > 0 ? preview.bidCapsUsd.join(", ") : "-"}`);
   console.log(`Creatives: ${preview.adsToCreate / preview.adsetsToCreate}`);
   console.log("");
   console.log("Will create:");

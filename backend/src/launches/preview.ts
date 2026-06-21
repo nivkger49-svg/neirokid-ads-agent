@@ -95,7 +95,10 @@ export function parseLaunchRequest(input: unknown): CreativeLaunchRequest {
   const campaignName = readString(value.campaignName, "campaignName");
   const destinationUrl = readString(value.destinationUrl, "destinationUrl");
   const dailyBudgetUsd = readPositiveNumber(value.dailyBudgetUsd, "dailyBudgetUsd");
-  const bidCapsUsd = readPositiveNumberArray(value.bidCapsUsd, "bidCapsUsd");
+  const launchMode = readLaunchMode(value.launchMode);
+  const bidCapsUsd = launchMode === "max_value"
+    ? []
+    : readPositiveNumberArray(value.bidCapsUsd, "bidCapsUsd");
   const creatives = readCreatives(value.creatives);
   const primaryText = readString(value.primaryText, "primaryText");
   const headline = readString(value.headline, "headline");
@@ -124,11 +127,14 @@ export function parseLaunchRequest(input: unknown): CreativeLaunchRequest {
     throw new ValidationError(`creatives cannot contain more than ${maxCreatives} items.`);
   }
 
-  if (bidCapsUsd.length * creatives.length > maxAds) {
+  const adsetCount = launchMode === "max_value" ? 1 : bidCapsUsd.length;
+
+  if (adsetCount * creatives.length > maxAds) {
     throw new ValidationError(`Launch cannot create more than ${maxAds} ads.`);
   }
 
   return {
+    launchMode,
     campaignName,
     destinationUrl,
     dailyBudgetUsd,
@@ -151,17 +157,28 @@ export function buildLaunchPreview(
   const variants = plan.variants && plan.variants.length > 0 ? plan.variants : [...defaultVariants];
   const sortedVariants = [...variants].sort((a, b) => a.priority - b.priority);
   const primaryVariant = sortedVariants[0];
-  const adsets = plan.bidCapsUsd.map((bidCap) => ({
-    name: `${plan.campaignName} | bidcap ${formatBidCap(bidCap)}`,
-    bidCapUsd: bidCap,
-    bidCapMinorUnits: usdToMinorUnits(bidCap)
-  }));
+  const launchMode = plan.launchMode ?? "bid_cap";
+  const adsets = launchMode === "max_value"
+    ? [
+        {
+          name: `${plan.campaignName} | max value`,
+          bidCapUsd: null,
+          bidCapMinorUnits: null
+        }
+      ]
+    : plan.bidCapsUsd.map((bidCap) => ({
+        name: `${plan.campaignName} | bidcap ${formatBidCap(bidCap)}`,
+        bidCapUsd: bidCap,
+        bidCapMinorUnits: usdToMinorUnits(bidCap)
+      }));
 
-  const ads = plan.bidCapsUsd.flatMap((bidCap) =>
+  const ads = adsets.flatMap((adset) =>
     plan.creatives.map((creative) => {
       const creativeSlug = slugify(creative.name);
       return {
-        name: `${creative.name} | bidcap ${formatBidCap(bidCap)}`,
+        name: launchMode === "max_value"
+          ? `${creative.name} | max value`
+          : `${creative.name} | bidcap ${formatBidCap(adset.bidCapUsd ?? 0)}`,
         creativeName: creative.name,
         filename: creative.filename,
         creativeType: creative.type ?? "video",
@@ -172,11 +189,13 @@ export function buildLaunchPreview(
         primaryText: primaryVariant.primaryText,
         copyVariantMode: "single_best" as const,
         copyVariants: sortedVariants,
-        bidCapUsd: bidCap,
+        bidCapUsd: adset.bidCapUsd,
         url: buildUtmUrl(plan.destinationUrl, {
           utm_campaign: campaignSlug,
           utm_content: creativeSlug,
-          utm_term: `bidcap_${formatBidCap(bidCap)}`
+          utm_term: launchMode === "max_value"
+            ? "strategy_max_value"
+            : `bidcap_${formatBidCap(adset.bidCapUsd ?? 0)}`
         })
       };
     })
@@ -185,22 +204,26 @@ export function buildLaunchPreview(
   const previewBase: Omit<CreativeLaunchPreview, "preflightChecklist"> = {
     account: account.key,
     accountId: account.accountId,
+    launchMode,
     campaignName: plan.campaignName,
     destinationUrl: plan.destinationUrl,
     cta: plan.cta,
     dailyBudgetUsd: plan.dailyBudgetUsd,
     dailyBudgetMinorUnits: usdToMinorUnits(plan.dailyBudgetUsd),
     campaignsToCreate: 1,
-    adsetsToCreate: plan.bidCapsUsd.length,
+    adsetsToCreate: adsets.length,
     adsToCreate: ads.length,
     bidCapsUsd: plan.bidCapsUsd,
     adsets,
     ads,
     warnings: [
       "Только Meta-side draft creation. Все сущности должны оставаться PAUSED.",
-    "Существующие campaigns, adsets, ads, budgets, pixels, events и billing settings менять нельзя.",
+      "Существующие campaigns, adsets, ads, budgets, pixels, events и billing settings менять нельзя.",
       "Copy variants не размножают ads в v1. Для ad creative используется первый приоритетный copy variant; остальные остаются сохраненными для будущих copy tests.",
-      "Carousel creatives считаются как один ad на папку с JPG/PNG/WEBP-слайдами."
+      "Carousel creatives считаются как один ad на папку с JPG/PNG/WEBP-слайдами.",
+      launchMode === "max_value"
+        ? "Max value mode создает один adset без bid cap и использует Meta delivery без ручного cap."
+        : "Bid cap mode создает adset на каждый bid cap."
     ],
     safety: {
       status: "SAFE_PAUSED_DRAFT",
@@ -249,6 +272,16 @@ function readPositiveNumberArray(value: unknown, field: string): number[] {
     throw new ValidationError(`${field} must be a non-empty array.`);
   }
   return value.map((item, index) => readPositiveNumber(item, `${field}[${index}]`));
+}
+
+function readLaunchMode(value: unknown): "bid_cap" | "max_value" {
+  if (value === undefined || value === null || value === "") {
+    return "bid_cap";
+  }
+  if (value !== "bid_cap" && value !== "max_value") {
+    throw new ValidationError("launchMode must be bid_cap or max_value.");
+  }
+  return value;
 }
 
 function readCreatives(value: unknown): CreativeLaunchRequest["creatives"] {

@@ -500,6 +500,7 @@ export interface CreativeLaunchVariant {
 
 export interface CreativeLaunchRequest {
   account?: string;
+  launchMode?: "bid_cap" | "max_value";
   campaignName: string;
   destinationUrl: string;
   dailyBudgetUsd: number;
@@ -514,8 +515,8 @@ export interface CreativeLaunchRequest {
 
 export interface CreativeLaunchPreviewAdset {
   name: string;
-  bidCapUsd: number;
-  bidCapMinorUnits: number;
+  bidCapUsd: number | null;
+  bidCapMinorUnits: number | null;
 }
 
 export interface CreativeLaunchPreviewAd {
@@ -530,13 +531,14 @@ export interface CreativeLaunchPreviewAd {
   primaryText: string;
   copyVariantMode: "single_best";
   copyVariants: CreativeLaunchVariant[];
-  bidCapUsd: number;
+  bidCapUsd: number | null;
   url: string;
 }
 
 export interface CreativeLaunchPreview {
   account: string;
   accountId: string;
+  launchMode: "bid_cap" | "max_value";
   campaignName: string;
   destinationUrl: string;
   cta: string;

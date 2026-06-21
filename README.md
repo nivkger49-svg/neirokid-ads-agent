@@ -846,6 +846,58 @@ Budgets and bid caps are converted to Meta minor units:
 
 On partial failure, the CLI does not delete anything automatically. It stores `DRAFT_FAILED`, the safe error message, and all completed action logs.
 
+### Bid Cap vs Max Value matching rule
+
+When we need to answer:
+
+- which active `bid cap` ads already have delivery;
+- which of them were later moved into `max value`;
+- which `bid cap` creatives are still not represented in `max value`;
+
+use a read-only Meta query and match by creative asset identifiers, not by ad names alone.
+
+Safe query rule:
+
+1. Read all ads from the target ad account with:
+   - `id`
+   - `name`
+   - `effective_status`
+   - `campaign{id,name,effective_status}`
+   - `adset{id,name,effective_status,bid_strategy,optimization_goal}`
+   - `creative{id,effective_object_story_id,object_story_id}`
+2. Classify launch mode by names:
+   - `max_value` if `campaign/adset/ad name` contains `max value` or `maxvalue`
+   - `bid_cap` if `campaign/adset/ad name` contains `bidcap` or `bid cap`
+3. For active `bid cap` ads, compare them against all `max value` ads only by:
+   - `creative.id`
+   - `creative.effective_object_story_id`
+   - `creative.object_story_id`
+4. Do **not** use broad keys such as:
+   - `page_id`
+   - destination URL
+   - CTA link
+   - image hash across unrelated creatives
+5. Mark a `bid cap` creative as transferred to `max value` only if at least one of the strict identifiers above matches.
+
+Interpretation rule:
+
+- `name match` alone is not enough
+- `creative_id/story_id match` is enough
+- if there is no strict asset match, treat the `bid cap` creative as **not transferred**
+
+This rule keeps the answer safe for media-buying decisions and avoids false positives from shared page IDs or shared landing URLs.
+
+Reuse rule for strategy transfer:
+
+- if a creative already exists in the same Meta ad account and the task is to move or duplicate the winner from `bid cap` into `max value`, reuse the existing Meta `creative_id`;
+- do **not** re-upload the local video, image, or carousel slides when the existing Meta creative is already suitable for the new launch;
+- preferred order:
+  1. reuse existing Meta `creative_id`;
+  2. if unavailable, reuse strict story/post identifiers;
+  3. only if there is no reusable Meta asset, fall back to local upload.
+
+This avoids duplicate assets, keeps comparisons cleaner across strategies, and prevents unnecessary media churn inside the ad account.
+
 ## Cron
 
 Daily Telegram report delivery is enabled only on `neirokid-ads-agent-worker`.
